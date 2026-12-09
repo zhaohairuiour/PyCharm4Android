@@ -393,12 +393,12 @@ footer .wrap { display:flex; justify-content:space-between; gap:20px; flex-wrap:
 </div></section>
 
 <section><div class="wrap">
-  <div class="section-head"><div><div class="eyebrow">// ARCHITECTURE</div><h2>一条链路，五层运行时</h2></div><p>x11vnc 只采变化区域并压成 Hextile 瓦片，客户端直接绘帧；端口固定 5901，启动脚本每次从 APK 刷新。</p></div>
+  <div class="section-head"><div><div class="eyebrow">// ARCHITECTURE</div><h2>一条链路，五层运行时</h2></div><p>x11vnc 只采变化区域并压成 Hextile 瓦片，客户端直接绘帧；优先使用 5901，被占用时自动切到 5902–5905；实际端口由启动脚本写入 <code>/opt/host/vnc_port</code>，客户端读取后连接。</p></div>
   <div class="arch">
     <span class="node">APK</span><span class="arrow">→</span>
     <span class="node">proot · Ubuntu 24.04 arm64</span><span class="arrow">→</span>
-    <span class="node">Xvfb :1</span><span class="arrow">→</span>
-    <span class="node">x11vnc :5901</span><span class="arrow">→</span>
+    <span class="node">Xvfb :1+</span><span class="arrow">→</span>
+    <span class="node">x11vnc 5901+</span><span class="arrow">→</span>
     <span class="node">Native RFB</span><span class="arrow">→</span>
     <span class="node">Canvas · Bitmap</span>
   </div>

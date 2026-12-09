@@ -128,7 +128,7 @@ IDE 本体是 JetBrains 官方 Linux arm64 发行版，安装时按需下载，�
 | **官方 IDE** | 直接运行 JetBrains 官方 Linux arm64 构建，不是兼容层或重编译 |
 | **免 root** | proot + 自编译 loader，零售机、未解锁 Bootloader 可用 |
 | **原生 RFB** | Hextile + CopyRect，Raw 兜底；不走 noVNC / WebView，无 JS 解码 |
-| **固定端口** | 服务端与客户端都写死 5901，不做端口扫描 |
+| **自动端口** | 优先 5901，被占用时服务端自动改用 5902–5905 并写入 `/opt/host/vnc_port`，客户端读取后连接 |
 | **窗口外观** | Breeze-PyCharm 深色 openbox 主题，30 px 按钮、红色关闭、Alt+F9/F10 |
 | **强制横屏** | 主界面与显示页锁定 `sensorLandscape`，可左右翻转，桌面画布始终横向铺满 |
 | **堆内存可调** | 主界面六档 `-Xmx`（512–3072 MB），已安装容器原地改写 `pycharm64.vmoptions`，重启生效 |
