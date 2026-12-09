@@ -2,7 +2,6 @@
 # 容器内启动链：Xvfb -> x11vnc（带参数回退与端口探测）-> openbox / PyCharm
 # 每个服务单独日志：/root/xvfb.log、/root/vnc.log；关键事件追加到 /root/ide.log
 set -uo pipefail
-export DISPLAY=:1
 export HOME=/root
 export LANG=C.UTF-8
 export XDG_RUNTIME_DIR=/tmp/xdg
@@ -16,25 +15,42 @@ XL=/root/xvfb.log
 VL=/root/vnc.log
 START=$(date +%s)
 : > "$LOG"; : > "$XL"; : > "$VL"
-rm -f /root/.vnc_port
+PORT_FILE=/opt/host/vnc_port
+rm -f "$PORT_FILE" /root/.vnc_port
 
-# 清掉上一次残留的 X/VNC，避免端口或锁文件冲突
-pkill -f "x11vnc" >/dev/null 2>&1 || true
-pkill -f "Xvfb" >/dev/null 2>&1 || true
-pkill -x openbox >/dev/null 2>&1 || true
-sleep 1
-rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 2>/dev/null || true
 say() { echo "[run-ide +$(( $(date +%s) - START ))s] $*" | tee -a "$LOG"; }
-say "run-ide.sh v1.14.6 · 固定 VNC 端口 5901 · IDE 退出后自动重启"
+say "run-ide.sh v1.14.7 · 自动分配 display 与 VNC 端口 · IDE 退出后自动重启"
+
+# 精确按进程名清理上一次残留。pkill -f 在 proot 下可能因 /proc 参数匹配不到，
+# 这里用 -x 匹配 comm，并轮询等待真正退出；旧 Xvfb 会占住 /tmp/.X11-unix/X1，
+# 导致新 Xvfb 报 “server already running” 后 exit=1、整个容器退出。
+kill_stale() {
+  local name="$1" i
+  pkill -9 -x "$name" >/dev/null 2>&1 || true
+  for i in $(seq 1 10); do
+    pgrep -x "$name" >/dev/null 2>&1 || return 0
+    sleep 0.2
+  done
+  say "警告：残留 $name 进程 $(pgrep -ax "$name" 2>/dev/null | tr '\n' ' ')"
+}
+kill_stale Xvfb
+kill_stale x11vnc
+kill_stale openbox
+pkill -9 -x pycharm >/dev/null 2>&1 || true
+pkill -9 -f "$IDE_DIR/" >/dev/null 2>&1 || true
+for d in 1 2 3 4 5; do
+  rm -f "/tmp/.X${d}-lock" "/tmp/.X11-unix/X${d}" 2>/dev/null || true
+done
 
 cleanup() {
-  pkill -f "pycharm" >/dev/null 2>&1 || true
-  pkill -f "Xvfb" >/dev/null 2>&1 || true
-pkill -x openbox >/dev/null 2>&1 || true
-  pkill -f "x11vnc" >/dev/null 2>&1 || true
-  pkill -f "openbox" >/dev/null 2>&1 || true
+  pkill -9 -x pycharm >/dev/null 2>&1 || true
+  pkill -9 -f "$IDE_DIR/" >/dev/null 2>&1 || true
+  pkill -9 -x Xvfb >/dev/null 2>&1 || true
+  pkill -9 -x openbox >/dev/null 2>&1 || true
+  pkill -9 -x x11vnc >/dev/null 2>&1 || true
 }
-trap 'cleanup' EXIT INT TERM
+trap 'cleanup' EXIT
+trap 'cleanup; exit 143' INT TERM HUP
 
 # 读 /proc/net/tcp 判断某端口是否 LISTEN（不依赖 bash /dev/tcp，也不依赖 ss/netstat）
 port_listen() {
@@ -42,27 +58,55 @@ port_listen() {
   awk -v p="$p" '$2 ~ p && $4 == "0A" {f=1} END {exit !f}' /proc/net/tcp /proc/net/tcp6 2>/dev/null
 }
 
-# 固定端口：5901（display :1 的传统 VNC 端口）
-VNC_PORT=5901
-
-say "虚拟屏 ${SCREEN}x24"
-Xvfb :1 -screen 0 "${SCREEN}x24" -nolisten tcp -ac -dpi 96 >"$XL" 2>&1 &
-XVFB_PID=$!
-
-for i in $(seq 1 20); do
-  [ -S /tmp/.X11-unix/X1 ] && break
-  sleep 1
-done
-if [ ! -S /tmp/.X11-unix/X1 ]; then
-  if kill -0 "$XVFB_PID" 2>/dev/null; then
-    say "X 套接字未出现，但 Xvfb 进程仍在（检查 /tmp/.X11-unix 权限）"
-  else
-    wait "$XVFB_PID"; say "Xvfb 已退出，exit=$?"
+# 依次尝试 display :1..:5；跳过端口已被占用的 display。
+# 这样即使旧 Xvfb / 别人的 VNC 服务杀不掉，也能换一个干净的 display 和端口，
+# App 从 /opt/host/vnc_port 读取实际端口，不会连到需要密码的旧 x11vnc。
+DISP=""
+VNC_PORT=""
+XVFB_PID=""
+for d in 1 2 3 4 5; do
+  if port_listen $((5900 + d)); then
+    say "端口 $((5900 + d)) 已被占用，跳过 display :$d"
+    continue
   fi
-  tail -n 20 "$XL" >>"$LOG"
+  say "尝试虚拟屏 :$d（${SCREEN}x24）"
+  rm -f "/tmp/.X${d}-lock" "/tmp/.X11-unix/X${d}" 2>/dev/null || true
+  Xvfb ":$d" -screen 0 "${SCREEN}x24" -nolisten tcp -ac -dpi 96 >"$XL" 2>&1 &
+  XVFB_PID=$!
+  READY=0
+  for i in $(seq 1 12); do
+    if [ -S "/tmp/.X11-unix/X$d" ] && kill -0 "$XVFB_PID" 2>/dev/null; then
+      READY=1
+      break
+    fi
+    kill -0 "$XVFB_PID" 2>/dev/null || break
+    sleep 0.5
+  done
+  if [ "$READY" = 1 ]; then
+    DISP=$d
+    VNC_PORT=$((5900 + d))
+    break
+  fi
+  kill -9 "$XVFB_PID" 2>/dev/null || true
+  wait "$XVFB_PID" 2>/dev/null
+  say "Xvfb :$d 未就绪（exit=$?）"
+  tail -n 8 "$XL" | sed 's/^/[xvfb] /' >>"$LOG"
+done
+
+if [ -z "$DISP" ]; then
+  say "X 启动失败：display :1..:5 均不可用"
+  say "残留 Xvfb：$(pgrep -ax Xvfb 2>/dev/null | tr '\n' ' ')"
+  {
+    echo "--- /tmp/.X11-unix ---"
+    ls -l /tmp/.X11-unix 2>&1
+    echo "--- xvfb.log ---"
+    tail -n 30 "$XL"
+  } >>"$LOG"
   exit 2
 fi
-say "X 就绪（Xvfb pid=$XVFB_PID）"
+export DISPLAY=":$DISP"
+printf '%s\n' "$VNC_PORT" > "$PORT_FILE" 2>/dev/null || say "警告：无法写入 $PORT_FILE"
+say "X 就绪（display=:$DISP，Xvfb pid=$XVFB_PID，VNC 端口=$VNC_PORT）"
 
 if ! command -v x11vnc >/dev/null 2>&1; then
   say "X11VNC_MISSING：容器内没有 x11vnc 可执行文件"
@@ -78,7 +122,7 @@ start_vnc() {
   # XDamage：只抓真正变化的区域。旧参数 -noxdamage 会让 x11vnc 每 10 ms 全屏
   # XGetImage + memcmp（1280×800 约 4 MB/次），既抢 CPU 又拖慢出帧；
   # 实测滚动场景 5 s 内 XDamage 75 帧 / 无 Damage 仅 22 帧。
-  x11vnc -display :1 -rfbport "$VNC_PORT" -noshm -forever -shared -nopw \
+  x11vnc -display ":$DISP" -rfbport "$VNC_PORT" -norc -noshm -forever -shared -nopw \
          -repeat -wait 8 -defer 5 -xdamage "$@" >>"$VL" 2>&1 &
   local pid=$!
   local i
@@ -191,12 +235,12 @@ while true; do
   sleep 2
   RESTARTED=0
   for i in $(seq 1 15); do
-    if pgrep -f "pycharm" >/dev/null 2>&1; then RESTARTED=1; break; fi
+    if pgrep -f "$IDE_DIR/" >/dev/null 2>&1; then RESTARTED=1; break; fi
     sleep 1
   done
   if [ "$RESTARTED" = 1 ]; then
     say "检测到 PyCharm 已在自行重启，等待该实例结束"
-    while pgrep -f "pycharm" >/dev/null 2>&1; do sleep 2; done
+    while pgrep -f "$IDE_DIR/" >/dev/null 2>&1; do sleep 2; done
     say "PyCharm 实例已结束"
   fi
 

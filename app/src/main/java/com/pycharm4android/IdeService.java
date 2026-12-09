@@ -43,7 +43,7 @@ public class IdeService extends Service {
         return new Notification.Builder(this, App.CH_IDE)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle("PyCharm 运行中")
-                .setContentText("虚拟桌面 127.0.0.1:5901")
+                .setContentText("虚拟桌面 127.0.0.1:" + VncPort.read(this))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .build();

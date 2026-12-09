@@ -7,9 +7,9 @@
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#)
 [![Arch](https://img.shields.io/badge/arch-arm64-00E5FF?style=flat-square)](#)
 [![Root](https://img.shields.io/badge/root-not%20required-41E3A0?style=flat-square)](#)
-[![UI](https://img.shields.io/badge/UI-v1.14.6-3D7BFF?style=flat-square)](#)
+[![UI](https://img.shields.io/badge/UI-v1.14.7-3D7BFF?style=flat-square)](#)
 
-[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.6-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
+[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
 
 </div>
 
@@ -20,12 +20,20 @@
 不是远程开发客户端，也不是重编译的“安卓版 PyCharm”。这个 APK 把三层运行时装进手机：
 
 - **Linux 用户态**：Ubuntu 24.04 arm64 rootfs，Termux 版 proot 免 root 运行；
-- **X 显示**：Xvfb 虚拟屏 + openbox 窗口管理 + x11vnc 固定 5901 端口；
+- **X 显示**：Xvfb 虚拟屏 + openbox 窗口管理 + x11vnc 自动分配 5901–5905 端口；
 - **渲染与输入**：自研原生 RFB 客户端直接写 `Bitmap`，单指移动/轻点/长按拖拽、双指缩放、双指上下滑=滚轮、双指轻点=右键、自绘软键盘注入 keysym。
 
 IDE 本体是 JetBrains 官方 Linux arm64 发行版，安装时按需下载，不塞进 APK。社区版 2022.3–2025.3、专业版 2022.3–2026.3.0.1 可选。
 
 ![PyCharm 欢迎页](docs/screenshots/screenshot-welcome.png)
+
+## v1.14.7 更新：修复旧 Xvfb 占用 :1 导致容器退出
+
+- 现象：启动约 20 秒后 `Xvfb 已退出，exit=1`，`/root/xvfb.log` 报 `_XSERVTransMakeAllCOTSServerListeners: server already running`、`Cannot establish any listening sockets`，随后 `[ide] 容器退出，exit=2`；部分设备在退出前还会弹“需要 VNC 密码认证”。
+- 原因：上一次停止服务或强杀应用时，旧 `run-ide.sh` 的 Xvfb/x11vnc 子进程没有被可靠回收。新实例仍固定抢 `:1`/5901，Xvfb 因锁与 socket 冲突启动失败；VNC 客户端也可能连到旧 x11vnc 的认证端口。
+- 修复：启动前按进程名精确清理 `Xvfb`/`x11vnc`/`openbox` 并轮询确认；收到 TERM 时清理后立即退出，不再让 IDE 守护循环把旧进程留在后台；依次探测 `:1`–`:5`，端口被占用就换下一个 display；实际端口写入 `/opt/host/vnc_port`，App 读取后连接；x11vnc 增加 `-norc`，忽略任何可能带密码的 `~/.x11vncrc`。
+- 同时修正 IDE 退出检测：原来 `pgrep -f "pycharm"` 会匹配到 proot 父进程命令行里的包名 `com.pycharm4android`，PyCharm 退出后被误判为“仍在自行重启”而卡住；改用 `/opt/pycharm/` 安装目录精确匹配，IDE 退出后能正常重启。
+- 结果：旧实例残留或 5901 被别的服务占用时自动落到 5902–5905，不再弹密码框，也不会因 `server already running` 直接退出容器。
 
 ## v1.14.6 更新：关掉误报的 Eel 文件监听
 
@@ -146,12 +154,13 @@ APK
    └─ VncView                Bitmap 绘制、触摸状态机、内置箭头光标
 ```
 
-运行链路：`proot Ubuntu → Xvfb :1 → x11vnc :5901 → RFB → Canvas`。
+运行链路：`proot Ubuntu → Xvfb（:1 起自动探测）→ x11vnc（5901 起自动分配）→ RFB → Canvas`。
 
 ## 全部版本
 
 | 版本 | 日期 | 体积 | SHA-256 | APK |
 |---|---|---|---|---|
+| v1.14.7 | 2026-12-09 | 299 KB | [`2dc800d720a4…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk) |
 | v1.14.6 | 2026-11-28 | 298 KB | [`32c0bd186555…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.6-arm64.apk) |
 | v1.14.5 | 2026-11-28 | 298 KB | [`c0de9fdc4b14…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.5-arm64.apk) |
 | v1.14.4 | 2026-11-28 | 293 KB | [`8b608fd30304…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.4-arm64.apk) |
@@ -191,13 +200,13 @@ APK
 
 所有 APK 也放在 [`docs/apk/`](docs/apk/)，GitHub Pages 直接提供下载。覆盖安装保留容器与已下载的 IDE。
 
-> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.6-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
+> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
 
 ## 安装
 
-1. 下载 `PyCharm4Android-1.14.6-arm64.apk`，允许“安装未知应用”；
+1. 下载 `PyCharm4Android-1.14.7-arm64.apk`，允许“安装未知应用”；
 2. 打开应用点「开始安装」：自动下载 Ubuntu base（约 30 MB）、校验 SHA-256、解包、apt 安装 X11/VNC，再下载 PyCharm（750 MB–1.3 GB）；
-3. 点「启动 PyCharm」进入桌面。首次 JVM 冷启动 1–3 分钟，之后固定连接 `127.0.0.1:5901`。
+3. 点「启动 PyCharm」进入桌面。首次 JVM 冷启动 1–3 分钟，之后连接 App 从 `/opt/host/vnc_port` 读取的实际端口（5901–5905）。
 
 要求：arm64 设备、Android 8.0+、建议 7 GB 内存、8 GB 以上空闲存储。
 

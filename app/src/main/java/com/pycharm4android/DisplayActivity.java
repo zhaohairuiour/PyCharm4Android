@@ -545,7 +545,7 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
     private void connectAttempt() {
         if (finished || connected || !resumed) return;
         status.setVisibility(View.VISIBLE);
-        connectPort = Const.VNC_PORT;
+        connectPort = VncPort.read(this);
         status.setText("连接 " + connectHost + ":" + connectPort + " …");
         if (client != null) client.close();
         vncView.clearPending();
