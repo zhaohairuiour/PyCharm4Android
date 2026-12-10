@@ -7,9 +7,9 @@
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#)
 [![Arch](https://img.shields.io/badge/arch-arm64-00E5FF?style=flat-square)](#)
 [![Root](https://img.shields.io/badge/root-not%20required-41E3A0?style=flat-square)](#)
-[![UI](https://img.shields.io/badge/UI-v1.14.7-3D7BFF?style=flat-square)](#)
+[![UI](https://img.shields.io/badge/UI-v1.14.8-3D7BFF?style=flat-square)](#)
 
-[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
+[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.8-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
 
 </div>
 
@@ -26,6 +26,17 @@
 IDE 本体是 JetBrains 官方 Linux arm64 发行版，安装时按需下载，不塞进 APK。社区版 2022.3–2025.3、专业版 2022.3–2026.3.0.1 可选。
 
 ![PyCharm 欢迎页](docs/screenshots/screenshot-welcome.png)
+
+## v1.14.8 更新：点击响应优化（目标点击 3 秒内出画面）
+
+- 先定位再改：本机用真实 Xvfb 1280×800×24 + x11vnc 0.9.16（参数与线上一致）跑一个 Swing 基准窗体，用纯 socket 的 RFB 探针测「点击 → 收到首帧」为 **21 / 36 / 26 ms**，窗体自身「TAP → PAINT」为 7~15 ms。结论：**VNC 传输、x11vnc 参数、触摸发包路径都不是 15 秒延迟的来源**，瓶颈在 PyCharm 进程内（EDT 被索引/GC/整窗重绘占住）。
+- JVM 侧：`-XX:ActiveProcessorCount=<2|4>`。Android 上报 8 核，但大核只有 2~4 个，JVM 按 8 核起 GC/JIT 线程会互相抢小核；按实际大核数限制后 GC 停顿更短。另加 `-XX:+PerfDisableSharedMem`（proot 下 `/tmp/hsperfdata` 落在 /data 真文件上，safepoint 期间反复写会拖慢 EDT）。
+- IDE 侧：启动前向 `early-access-registry.txt` 写入 `ide.animation.disable=true`（软件渲染下新 UI 的淡入/滑动动画每帧都整窗重绘，经 proot 写进 Xvfb 是点击后长时间无反馈的主因之一）、`editor.zero.latency.typing=true`（不等后台分析先画字），并保留 1.14.6 的 `use.eel.file.watcher=false`。
+- 堆内存：默认值改为自适应——总内存 ≥7 GB 的设备 1024 → **1536 MB**（一次性迁移，日志里会写「堆内存 1024 → 1536 MB」），小内存设备仍为 1024 MB，避免挤压系统。
+- 渲染：`VncView` 改为**脏矩形重绘**，光标移动、单个菜单项这类小更新只失效对应区域（外扩 2 px），变化面积超过视图 55% 才整屏刷新。
+- x11vnc 增加 `-wait_ui 4`：有输入时把 `-wait 8` 再压到 2 ms，点击后更快出帧。
+- 触摸反馈：按下即在触点画一圈 260 ms 的扩散圆环（本地绘制，不依赖远端），任何卡顿下点击都有即时视觉响应。
+- 卡顿取证：客户端记录「点击 → 首帧」毫秒数，≥250 ms 写一条 `[vnc] 点击→首帧 N ms`；≥5 s 时自动给 JVM 发 SIGQUIT，把线程栈追加到 `/root/ide.log`（60 秒限一次），日志面板「服务日志」可直接看到卡在哪个线程。「诊断」按钮同时输出 `top -bn1` CPU 快照。
 
 ## v1.14.7 更新：修复旧 Xvfb 占用 :1 导致容器退出
 
@@ -160,6 +171,7 @@ APK
 
 | 版本 | 日期 | 体积 | SHA-256 | APK |
 |---|---|---|---|---|
+| v1.14.8 | 2026-12-10 | 299 KB | [`965e372ec077…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.8-arm64.apk) |
 | v1.14.7 | 2026-12-09 | 299 KB | [`2dc800d720a4…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk) |
 | v1.14.6 | 2026-11-28 | 298 KB | [`32c0bd186555…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.6-arm64.apk) |
 | v1.14.5 | 2026-11-28 | 298 KB | [`c0de9fdc4b14…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.5-arm64.apk) |
@@ -200,11 +212,11 @@ APK
 
 所有 APK 也放在 [`docs/apk/`](docs/apk/)，GitHub Pages 直接提供下载。覆盖安装保留容器与已下载的 IDE。
 
-> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
+> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.8-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
 
 ## 安装
 
-1. 下载 `PyCharm4Android-1.14.7-arm64.apk`，允许“安装未知应用”；
+1. 下载 `PyCharm4Android-1.14.8-arm64.apk`，允许“安装未知应用”；
 2. 打开应用点「开始安装」：自动下载 Ubuntu base（约 30 MB）、校验 SHA-256、解包、apt 安装 X11/VNC，再下载 PyCharm（750 MB–1.3 GB）；
 3. 点「启动 PyCharm」进入桌面。首次 JVM 冷启动 1–3 分钟，之后连接 App 从 `/opt/host/vnc_port` 读取的实际端口（5901–5905）。
 

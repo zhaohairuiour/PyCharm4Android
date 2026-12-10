@@ -19,7 +19,7 @@ PORT_FILE=/opt/host/vnc_port
 rm -f "$PORT_FILE" /root/.vnc_port
 
 say() { echo "[run-ide +$(( $(date +%s) - START ))s] $*" | tee -a "$LOG"; }
-say "run-ide.sh v1.14.7 · 自动分配 display 与 VNC 端口 · IDE 退出后自动重启"
+say "run-ide.sh v1.14.8 · 自动分配 display 与 VNC 端口 · IDE 退出后自动重启"
 
 # 精确按进程名清理上一次残留。pkill -f 在 proot 下可能因 /proc 参数匹配不到，
 # 这里用 -x 匹配 comm，并轮询等待真正退出；旧 Xvfb 会占住 /tmp/.X11-unix/X1，
@@ -123,7 +123,7 @@ start_vnc() {
   # XGetImage + memcmp（1280×800 约 4 MB/次），既抢 CPU 又拖慢出帧；
   # 实测滚动场景 5 s 内 XDamage 75 帧 / 无 Damage 仅 22 帧。
   x11vnc -display ":$DISP" -rfbport "$VNC_PORT" -norc -noshm -forever -shared -nopw \
-         -repeat -wait 8 -defer 5 -xdamage "$@" >>"$VL" 2>&1 &
+         -repeat -wait 8 -wait_ui 4 -defer 5 -xdamage "$@" >>"$VL" 2>&1 &
   local pid=$!
   local i
   for i in $(seq 1 60); do
@@ -192,12 +192,25 @@ fi
 CFG_DIR="$CFG_ROOT/$DATA_DIR"
 mkdir -p "$CFG_DIR" 2>/dev/null || true
 EARLY="$CFG_DIR/early-access-registry.txt"
-if [ -f "$EARLY" ]; then
-  awk 'NR % 2 == 1 { k = $0; next } { if (k != "use.eel.file.watcher") { print k; print } }' "$EARLY" > "$EARLY.tmp" 2>/dev/null \
-    && mv "$EARLY.tmp" "$EARLY" 2>/dev/null || rm -f "$EARLY.tmp" 2>/dev/null
-fi
-printf 'use.eel.file.watcher\nfalse\n' >> "$EARLY" 2>/dev/null \
+# registry 文件是「键一行、值一行」交替；按 key 覆盖，保留其它项
+registry_set() {
+  local key="$1" val="$2"
+  if [ -f "$EARLY" ]; then
+    awk -v k="$key" 'NR % 2 == 1 { key = $0; next } { if (key != k) { print key; print } }' \
+      "$EARLY" > "$EARLY.tmp" 2>/dev/null \
+      && mv "$EARLY.tmp" "$EARLY" 2>/dev/null || rm -f "$EARLY.tmp" 2>/dev/null
+  fi
+  printf '%s\n%s\n' "$key" "$val" >> "$EARLY" 2>/dev/null
+}
+registry_set use.eel.file.watcher false \
   && say "已关闭 Eel 文件监听（避免 proot 下误报同步缓慢）"
+# 软件渲染（Xvfb + proot）下，新 UI 的淡入/滑动动画会持续整窗重绘，
+# 每帧都要把像素经 proot 写进 Xvfb，是点击后长时间无响应的主要来源之一。
+registry_set ide.animation.disable true \
+  && say "已关闭 IDE UI 动画（降低整窗重绘）"
+# 输入时不等后台分析结束再画字，点击/打字反馈更快
+registry_set editor.zero.latency.typing true \
+  && say "已开启零延迟输入渲染"
 
 # 堆内存等 JVM 参数由 App 写入 runtime/vmoptions.txt；用 JetBrains 支持的
 # PYCHARM_VM_OPTIONS 覆盖安装目录默认文件和用户配置副本，避免“改了没生效”。

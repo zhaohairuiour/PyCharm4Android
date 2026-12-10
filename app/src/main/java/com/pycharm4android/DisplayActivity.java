@@ -368,6 +368,7 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
                         + "date; "
                         + "ls -l /tmp/.X11-unix 2>&1; "
                         + "pgrep -a Xvfb 2>&1; pgrep -a x11vnc 2>&1; pgrep -af pycharm 2>&1 | head -2; "
+                        + "top -bn1 2>/dev/null | head -14; "
                         + "tail -n 25 /root/xvfb.log 2>&1; tail -n 25 /root/vnc.log 2>&1; "
                         + "echo '=== DIAG END ==='");
             } catch (Throwable t) {
@@ -571,6 +572,22 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
     @Override
     public void onUpdate(List<int[]> rects) {
         vncView.queueUpdate(rects);   // VNC 线程直接入队，按帧合并，避免刷爆主线程 Handler
+    }
+
+    @Override
+    public void onSlowClick(long ms) {
+        // 点击后 5 s 仍没有一帧画面：基本可断定卡在 IDE 进程（EDT/GC/索引），
+        // 而非 VNC 传输。给 JVM 发 SIGQUIT 让其把线程栈写进 /root/ide.log 以便定位。
+        LogBus.append("[vnc] 点击 " + ms + " ms 无画面，抓取 IDE 线程栈…");
+        new Thread(() -> {
+            try {
+                Proot.run(this, "echo '=== SLOW CLICK " + ms + " ms ===' >> /root/ide.log; "
+                        + "pkill -3 -f '/opt/pycharm/bin' 2>/dev/null; sleep 2; "
+                        + "tail -n 80 /root/ide.log");
+            } catch (Throwable t) {
+                LogBus.append("[vnc] 线程栈抓取失败：" + t);
+            }
+        }, "slowclick").start();
     }
 
     @Override

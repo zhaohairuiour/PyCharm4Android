@@ -81,6 +81,16 @@ public final class HeapConfig {
         vm.append("-Dide.no.platform.update=true\n");
         vm.append("-Dnosplash=true\n");
         vm.append("-Dsun.java2d.opengl=false\n");
+        // 手机是 big.LITTLE：Android 会报告全部核心，JVM 据此起 8 个 GC/JIT 线程，
+        // 大核只有 2~4 个，其余线程在小核上抢 CPU，EDT 反而更慢。限制到 4 个。
+        vm.append("-XX:ActiveProcessorCount=").append(procCount()).append('\n');
+        // 每次 safepoint 都要写 /tmp/hsperfdata（proot 下是 /data 上的真实文件），
+        // 高频小写入会拖慢 JVM；关闭共享内存版本，只保留内存计数。
+        vm.append("-XX:+PerfDisableSharedMem\n");
+        // 新 UI 的淡入/滑动动画会持续整窗重绘；软件渲染下每帧都要经 proot 把像素
+        // 写进 Xvfb，关掉动画能直接砍掉大量无意义重绘。
+        vm.append("-Dide.animation.disable=true\n");
+        vm.append("-Didea.cycle.buffer.size=1024\n");
         vm.append(END).append('\n');
         return vm.toString();
     }
@@ -110,8 +120,20 @@ public final class HeapConfig {
         return out.toString();
     }
 
+    /** 大核规模：Android 报告 8 核，取 4；低端 4 核时取 2 */
+    static int procCount() {
+        int cores = Runtime.getRuntime().availableProcessors();
+        if (cores <= 2) return 2;
+        if (cores <= 4) return cores;
+        return 4;
+    }
+
     private static boolean isManagedLine(String line) {
         return line.matches("-Xmx[0-9]+[mMgG]")
+                || line.startsWith("-XX:ActiveProcessorCount=")
+                || line.equals("-XX:+PerfDisableSharedMem")
+                || line.equals("-Dide.animation.disable=true")
+                || line.equals("-Didea.cycle.buffer.size=1024")
                 || line.equals("-XX:ReservedCodeCacheSize=256m")
                 || line.equals("-XX:MaxMetaspaceSize=512m")
                 || line.equals("-Dide.browser.jcef.enabled=false")

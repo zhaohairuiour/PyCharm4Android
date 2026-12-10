@@ -312,10 +312,10 @@ footer .wrap { display:flex; justify-content:space-between; gap:20px; flex-wrap:
     <h1>把桌面版<br><span class="accent">PyCharm</span> 装进手机</h1>
     <p class="lead">不是远程开发，也不是阉割客户端。APK 内置一套 Ubuntu arm64 用户态，proot 免 root 运行 JetBrains 官方 PyCharm，Xvfb 出图、x11vnc 推流，自研原生 RFB 客户端直接绘帧。</p>
     <div class="cta">
-      <a class="btn primary" href="https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk" download>下载最新版 v1.14.7 ↓</a>
+      <a class="btn primary" href="https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.8-arm64.apk" download>下载最新版 v1.14.8 ↓</a>
       <a id="ghlink2" class="btn secondary" href="https://github.com/" target="_blank" rel="noopener">查看源码</a>
     </div>
-    <div class="meta"><span>APK 299 KB</span><span>Android 8.0+ / arm64</span><span>SHA-256 2dc800d720a4…</span><span>镜像源 · GitProxy</span></div>
+    <div class="meta"><span>APK 299 KB</span><span>Android 8.0+ / arm64</span><span>SHA-256 965e372ec077…</span><span>镜像源 · GitProxy</span></div>
     <div class="stats">
       <div class="stat"><b>37</b><span>个历史版本</span></div>
       <div class="stat"><b>0</b><span>root 权限要求</span></div>
@@ -405,7 +405,7 @@ footer .wrap { display:flex; justify-content:space-between; gap:20px; flex-wrap:
 </div></section>
 
 <section id="versions"><div class="wrap">
-  <div class="section-head"><div><div class="eyebrow">// BUILD ARCHIVE</div><h2>全部 37 个版本</h2></div><p>从 1.0.0 到 1.14.7，每个 APK 均可直接下载；覆盖安装保留容器与已下载的 IDE。</p></div>
+  <div class="section-head"><div><div class="eyebrow">// BUILD ARCHIVE</div><h2>全部 38 个版本</h2></div><p>从 1.0.0 到 1.14.8，每个 APK 均可直接下载；覆盖安装保留容器与已下载的 IDE。</p></div>
   <div class="lines">
     <span class="label">下载线路</span>
     <button class="line-switch active" type="button" data-line="mirror">GitProxy 镜像</button>
@@ -417,7 +417,14 @@ footer .wrap { display:flex; justify-content:space-between; gap:20px; flex-wrap:
       <thead><tr><th>版本</th><th>构建日期</th><th>体积</th><th>SHA-256</th><th></th></tr></thead>
       <tbody>
         <tr>
-          <td><span class="ver">v1.14.7</span> <span class="tag">LATEST</span></td>
+          <td><span class="ver">v1.14.8</span> <span class="tag">LATEST</span></td>
+          <td class="muted">2026-12-10</td>
+          <td class="muted">299 KB</td>
+          <td><code data-sha="965e372ec07729c85b31add0002e219c83976d91a41225c976951e349eb31ea9">965e372ec077…</code></td>
+          <td><a class="dl" href="https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.8-arm64.apk" download>下载 ↓</a></td>
+        </tr>
+        <tr>
+          <td><span class="ver">v1.14.7</span></td>
           <td class="muted">2026-12-09</td>
           <td class="muted">299 KB</td>
           <td><code data-sha="2dc800d720a48c959f0dd990d9adb0ee9b91a00fe5c7dda80718af1edb57cf88">2dc800d720a4…</code></td>
@@ -715,6 +722,7 @@ footer .wrap { display:flex; justify-content:space-between; gap:20px; flex-wrap:
   <details><summary>弹出 “External file changes sync might be slow” 怎么办？</summary><p>这是 PyCharm 的文件监听告警：proot 无法把 inotify 路径映射回容器路径，原生 fsnotifier 不可用；v1.14.6 已同时关闭 Eel watcher，正常不会再弹。代价是终端或 git 改动的文件不会自动刷新，执行 <code>File → Reload All from Disk</code> 即可；IDE 内编辑保存不受影响。</p></details>
   <details><summary>鼠标点不动 / 双指怎么滚动？</summary><p>v1.14.5 修复了指针事件被覆盖导致的点击失效：按下与抬起现在严格按序送达。双指捏合仍是缩放，双指上下滑动改为滚轮（每约 24 dp 一格，上滑向下滚、下滑向上滚），横向位移仍用于平移；双指轻点仍是右键。若点击仍无反应，先确认应用内版本号为 1.14.5。</p></details>
   <details><summary>VNC 里滚动或打字还是卡怎么办？</summary><p>v1.14.4 起客户端优先用 Hextile，x11vnc 启用 XDamage 只传变化瓦片：1280×800 全屏首帧从约 4 MB 降到约 4 KB，滚动流量约为原来的 1/78。若仍卡，先确认日志里有 <code>[vnc] 服务端采用 Hextile 编码</code>；不要同时开多个 VNC 客户端（x11vnc 会为每个连接重复编码）；缩放调回 100%。proot + Xvfb 是软件渲染，全屏索引等重动画仍会比本地 IDE 慢。</p></details>
+  <details><summary>点击后要等十几秒才有反应，怎么排查？</summary><p>v1.14.8 起客户端会记录「点击 → 首帧」耗时：≥250 ms 在日志面板写一条 <code>[vnc] 点击→首帧 N ms</code>；≥5 秒会给 JVM 发 SIGQUIT，把线程栈追加到 <code>/root/ide.log</code> 并回显最近 80 行，可据此判断卡在 EDT、GC 还是索引。本机基准实测 VNC 传输本身为 21~36 ms，长时间无响应基本都发生在 IDE 进程内。同时该版本限制了 JVM 的 GC/JIT 线程数（按大核数）、关闭新 UI 动画、默认堆提升到 1536 MB（≥7 GB 内存设备）。</p></details>
   <details><summary>启动后提示 Xvfb 已退出、容器退出怎么办？</summary><p>v1.14.7 修复了旧 Xvfb/x11vnc 残留占用 <code>:1</code>/5901 的问题：启动前按进程名精确清理旧实例，并在 <code>:1</code>–<code>:5</code> 间依次探测空闲 display；实际端口写入 <code>/opt/host/vnc_port</code>，App 按该文件连接。遇到旧实例残留或 5901 被其他服务占用时会自动落到 5902–5905，不再因 <code>server already running</code> 直接退出。</p></details>
   <details><summary>VNC 为什么会提示需要密码？</summary><p>本应用启动 x11vnc 时始终带 <code>-nopw</code>，不应要求密码；如果出现密码框，通常是连到了上一次残留的旧 x11vnc 实例。v1.14.7 会先清理旧实例、忽略 <code>~/.x11vncrc</code>（<code>-norc</code>），并按实际端口连接；覆盖安装后重启应用即可。</p></details>
   <details><summary>为什么端口不再固定 5901？</summary><p>display :1 的传统 VNC 端口是 5901；v1.14.7 起优先使用 5901，若发现端口被旧实例或其他服务占用，会自动改用 5902–5905 并在 <code>/opt/host/vnc_port</code> 公布实际端口，App 读取后连接。</p></details>

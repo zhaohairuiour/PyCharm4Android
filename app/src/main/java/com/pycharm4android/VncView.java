@@ -43,6 +43,13 @@ public class VncView extends View {
     private final RectF dst = new RectF();
     private final RectF cursorDst = new RectF();
 
+    // 本地触摸反馈：不等远端画面，先在触点画一圈扩散的圆环，
+    // 保证任何网络/IDE 卡顿下用户都能在 1 帧内看到「已响应」。
+    private final Paint touchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float touchX, touchY;
+    private long touchAt = 0L;
+    private static final long TOUCH_FX_MS = 260L;
+
     private float zoom = 1f;
     private float panX = 0f, panY = 0f;
 
@@ -200,6 +207,10 @@ public class VncView extends View {
         if (fb == null || fb.length < fbW * fbH) return;
         boolean changed = false;
         boolean cursorOnly = false;
+        // 只重绘真正变化的区域：小更新（光标、单个菜单项）不再触发整屏合成
+        computeDst();
+        final float sc = fitScale() * zoom;
+        float dl = Float.MAX_VALUE, dt = Float.MAX_VALUE, dr = -1f, db = -1f;
         synchronized (client.lock()) {
             for (int[] r : rects) {
                 int x = r[0], y = r[1], w = r[2], h = r[3];
@@ -212,12 +223,36 @@ public class VncView extends View {
                 try {
                     bitmap.setPixels(fb, y * fbW + x, fbW, x, y, w, h);
                     changed = true;
+                    if (sc > 0f) {
+                        float l = dst.left + x * sc, t = dst.top + y * sc;
+                        float l2 = l + w * sc, b2 = t + h * sc;
+                        if (l < dl) dl = l;
+                        if (t < dt) dt = t;
+                        if (l2 > dr) dr = l2;
+                        if (b2 > db) db = b2;
+                    }
                 } catch (Throwable t) {
                     LogBus.append("[vnc] 绘制矩形失败 x=" + x + " y=" + y + " w=" + w + " h=" + h + "：" + t);
                 }
             }
         }
-        if (changed || cursorOnly) postInvalidate();
+        if (cursorOnly) {
+            postInvalidate();
+        } else if (changed) {
+            int w = getWidth(), h = getHeight();
+            if (dr <= dl || db <= dt || w <= 0 || h <= 0) {
+                postInvalidate();
+            } else {
+                float area = (dr - dl) * (db - dt);
+                if (area > w * (float) h * 0.55f) {
+                    postInvalidate();      // 大面积变化直接整屏刷新，省得拆太多脏区
+                } else {
+                    int l = Math.max(0, (int) dl - 2), t = Math.max(0, (int) dt - 2);
+                    int r = Math.min(w, (int) Math.ceil(dr) + 2), b = Math.min(h, (int) Math.ceil(db) + 2);
+                    invalidate(l, t, r, b);
+                }
+            }
+        }
     }
 
     public void setZoom(float z) {
@@ -256,7 +291,22 @@ public class VncView extends View {
         if (bitmap == null) return;
         computeDst();
         canvas.drawBitmap(bitmap, null, dst, paint);
+        drawTouchFx(canvas);
         drawCursor(canvas);
+    }
+
+    private void drawTouchFx(Canvas canvas) {
+        if (touchAt == 0L) return;
+        long dt = SystemClock.uptimeMillis() - touchAt;
+        if (dt < 0 || dt > TOUCH_FX_MS) { touchAt = 0L; return; }
+        float p = dt / (float) TOUCH_FX_MS;          // 0 → 1
+        float r = getResources().getDisplayMetrics().density * (10f + 16f * p);
+        touchPaint.setStyle(Paint.Style.STROKE);
+        touchPaint.setStrokeWidth(getResources().getDisplayMetrics().density * 2f);
+        touchPaint.setColor(0xFF4FC3F7);
+        touchPaint.setAlpha((int) (200 * (1f - p)));
+        canvas.drawCircle(touchX, touchY, r, touchPaint);
+        if (dt < TOUCH_FX_MS) postInvalidateOnAnimation();
     }
 
     /** 优先用服务端 Cursor 伪编码的形状；收不到就画内置箭头，保证能看见指针 */
@@ -339,6 +389,9 @@ public class VncView extends View {
                 longArmed = false;
                 dragging = false;
                 downTime = SystemClock.uptimeMillis();
+                touchX = e.getX();
+                touchY = e.getY();
+                touchAt = downTime;
                 client.pointer(curX, curY, 0);     // 先把鼠标移到触点，不按键
                 ui.postDelayed(longPress, longPressTimeout);
                 LogBus.append("[触摸] DOWN " + curX + "," + curY);

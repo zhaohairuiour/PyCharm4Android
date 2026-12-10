@@ -30,6 +30,8 @@ public final class VncClient implements Runnable {
         void onConnected(int w, int h);
         void onUpdate(List<int[]> rects);
         void onError(Throwable t);
+        /** 点击后超过阈值仍无画面更新：用于抓 IDE 线程栈定位卡顿 */
+        default void onSlowClick(long ms) {}
     }
 
     private final String host;
@@ -61,6 +63,9 @@ public final class VncClient implements Runnable {
     private volatile boolean cursorHidden = false;
     private final Object fbLock = new Object();
     private volatile boolean running = false;
+    /** 最近一次点击/滚轮发出的时刻，用于统计「点击 → 首帧」延迟 */
+    private volatile long clickAtNanos = 0L;
+    private volatile long lastSlowReport = 0L;
 
     public VncClient(String host, int port, Listener l) {
         this.host = host;
@@ -268,7 +273,33 @@ public final class VncClient implements Runnable {
                 throw new IOException("不支持的编码 " + enc);
             }
         }
+        reportClickLatency(rects);
         if (!rects.isEmpty()) listener.onUpdate(rects);
+    }
+
+    /**
+     * 点击后第一帧到达的时间：只统计「有真实像素」的更新，光标伪编码不算。
+     * 本地回环正常应在 100 ms 内；若动辄数秒，说明卡在 IDE 进程（EDT/GC），
+     * 而不是 VNC 传输，此时抓线程栈才有意义。
+     */
+    private void reportClickLatency(List<int[]> rects) {
+        long start = clickAtNanos;
+        if (start == 0L || rects == null || rects.isEmpty()) return;
+        boolean real = false;
+        for (int[] r : rects) {
+            if (r != null && (r.length < 4 || r[2] > 0 || r[3] > 0)) { real = true; break; }
+        }
+        if (!real) return;
+        clickAtNanos = 0L;
+        long ms = (System.nanoTime() - start) / 1_000_000L;
+        if (ms >= 250) LogBus.append("[vnc] 点击→首帧 " + ms + " ms");
+        if (ms >= 5000) {
+            long now = System.currentTimeMillis();
+            if (now - lastSlowReport > 60_000L) {
+                lastSlowReport = now;
+                listener.onSlowClick(ms);
+            }
+        }
     }
 
     private void readCursor(int w, int h, int hx, int hy) throws IOException {
@@ -351,6 +382,7 @@ public final class VncClient implements Runnable {
     /** 鼠标事件：buttonMask 1=左键 2=中键 4=右键 8/16=滚轮 */
     public void pointer(int x, int y, int mask) {
         if (width <= 0 || height <= 0) return;
+        if (mask != 0) clickAtNanos = System.nanoTime();
         synchronized (ptrLock) {
             if (ptrQueue.size() >= 512) ptrQueue.pollFirst();   // 极端保护；正常交互远达不到
             ptrQueue.addLast(new int[]{clamp(x, width), clamp(y, height), mask});
