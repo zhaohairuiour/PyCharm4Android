@@ -32,6 +32,8 @@ public final class VncClient implements Runnable {
         void onError(Throwable t);
         /** 点击后超过阈值仍无画面更新：用于抓 IDE 线程栈定位卡顿 */
         default void onSlowClick(long ms) {}
+        /** 远端剪贴板（ServerCutText）内容变化 */
+        default void onClipboard(String text) {}
     }
 
     private final String host;
@@ -104,9 +106,16 @@ public final class VncClient implements Runnable {
             handshake();
             listener.onConnected(width, height);
 
+            // 单请求-单响应：一次 FramebufferUpdate 对应一次请求。ServerCutText /
+            // Bell 是服务端主动插进来的，处理完不能补发请求，否则请求会越积越多
+            // （表现为点击后画面越来越滞后）。readMessage 返回是否消费掉了一次更新。
+            boolean pending = false;
             while (running) {
-                requestUpdate();
-                readMessage();
+                if (!pending) {
+                    requestUpdate();
+                    pending = true;
+                }
+                pending = readMessage();
             }
         } catch (Throwable t) {
             if (running) {
@@ -217,25 +226,69 @@ public final class VncClient implements Runnable {
         }
     }
 
-    private void readMessage() throws IOException {
+    /** @return true 表示读到的是 FramebufferUpdate（消耗掉一次 update 请求） */
+    private boolean readMessage() throws IOException {
         int type = in.readUnsignedByte();
         switch (type) {
-            case 0: readFramebufferUpdate(); break;
+            case 0:
+                readFramebufferUpdate();
+                return true;
             case 1: { // SetColourMapEntries
                 in.readUnsignedByte();
                 in.readUnsignedShort();
                 int n = in.readUnsignedShort();
                 for (int i = 0; i < n * 3; i++) in.readUnsignedShort();
-                break;
+                return false;
             }
             case 2: break; // Bell
-            case 3: { // ServerCutText
+            case 3: { // ServerCutText：远端复制 → 本机剪贴板
                 in.readUnsignedByte(); in.readUnsignedByte(); in.readUnsignedByte();
                 int len = in.readInt();
-                in.readFully(new byte[Math.max(len, 0)]);
-                break;
+                if (len < 0 || len > 8 * 1024 * 1024) throw new IOException("剪贴板长度异常 " + len);
+                byte[] buf = new byte[len];
+                in.readFully(buf);
+                String text = decodeCutText(buf);
+                if (!text.isEmpty()) listener.onClipboard(text);
+                return false;
             }
             default: throw new IOException("未知消息类型 " + type);
+        }
+        return false;
+    }
+
+    /** RFB 规范是 Latin-1，但 x11vnc 实际转发 X 里的 UTF-8 字节；能按 UTF-8 解就按 UTF-8 */
+    private static String decodeCutText(byte[] buf) {
+        try {
+            java.nio.charset.CharsetDecoder dec = java.nio.charset.StandardCharsets.UTF_8.newDecoder();
+            return dec.decode(java.nio.ByteBuffer.wrap(buf)).toString();
+        } catch (Throwable ignore) {
+            return new String(buf, java.nio.charset.StandardCharsets.ISO_8859_1);
+        }
+    }
+
+    /** 本机剪贴板 → 远端（ClientCutText）。返回是否真的发出去了 */
+    public boolean sendClipboard(String text) {
+        if (text == null || text.isEmpty()) return false;
+        byte[] b = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (b.length > 1024 * 1024) {
+            LogBus.append("[剪贴板] 内容超过 1 MB，已跳过");
+            return false;
+        }
+        DataOutputStream o = out;
+        if (!running || o == null) return false;
+        try {
+            synchronized (o) {
+                o.writeByte(6);                 // ClientCutText
+                o.writeByte(0); o.writeByte(0); o.writeByte(0);
+                o.writeInt(b.length);
+                o.write(b);
+                o.flush();
+            }
+            LogBus.append("[剪贴板] 本机 → 远端 " + text.length() + " 字符 / " + b.length + " B");
+            return true;
+        } catch (IOException e) {
+            Log.w("VncClient", "clipboard", e);
+            return false;
         }
     }
 

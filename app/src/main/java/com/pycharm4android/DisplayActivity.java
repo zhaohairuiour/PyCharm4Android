@@ -58,6 +58,14 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
     private String shownStage = "";
     private boolean logStickBottom = true;   // 用户滚到底部才自动跟随
     private boolean applyingLog = false;
+    // 剪贴板双向同步：远端 ServerCutText → 本机；本机 → ClientCutText。
+    // cbLast 记录最近一次同步内容，避免两端互相覆盖形成回环。
+    private ClipboardManager cbMgr;
+    /** 必须是同一个实例，remove 才能摘掉（方法引用每次都是新对象） */
+    private final ClipboardManager.OnPrimaryClipChangedListener clipListener = this::pushClipboard;
+    private String cbLast = null;
+    /** 本次剪贴板变化来自容器（PyCharm 复制），不要再推回去，避免抖动/回环 */
+    private boolean cbFromRemote = false;
     private Runnable logPump;
     private ExecutorService logIo;
     private volatile boolean logReadPending = false;
@@ -98,6 +106,12 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
         buildLogPanel(root);
         buildToolbar(root);
         setContentView(root);
+        cbMgr = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        // 之前只在「连上」和「窗口重新获得焦点」时推剪贴板，本 App 内复制后不会触发，
+        // 于是复制了却同步不到 PyCharm。这里挂系统回调，任何一次复制都立即推送。
+        if (cbMgr != null) {
+            cbMgr.addPrimaryClipChangedListener(clipListener);
+        }
 
         reportLastCrash();
         if (!IdeService.RUNNING) IdeService.start(this);
@@ -110,12 +124,15 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
         super.onResume();
         resumed = true;
         if (!connected) connectAttempt();
+        ui.removeCallbacks(statePoll);
+        ui.postDelayed(statePoll, 800);
     }
 
     @Override
     protected void onPause() {
         resumed = false;
         ui.removeCallbacks(reconnect);
+        ui.removeCallbacks(statePoll);
         if (client != null) client.close();     // 后台不再抓帧，避免息屏/切后台后仍在重连
         connected = false;
         super.onPause();
@@ -567,11 +584,119 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
             }
             vncView.onConnected(w, h);
         });
+        pushClipboard();          // 连上后先推一次本机剪贴板，避免用户还得手动再复制一次
     }
 
     @Override
     public void onUpdate(List<int[]> rects) {
         vncView.queueUpdate(rects);   // VNC 线程直接入队，按帧合并，避免刷爆主线程 Handler
+    }
+
+    @Override
+    public void onClipboard(String text) {
+        if (text == null || text.isEmpty() || text.equals(cbLast)) return;
+        cbLast = text;
+        cbFromRemote = true;
+        ui.post(() -> {
+            try {
+                if (cbMgr == null) return;
+                cbMgr.setPrimaryClip(ClipData.newPlainText("PyCharm", text));
+                LogBus.append("[剪贴板] 远端 → 本机 " + text.length() + " 字符");
+            } catch (Throwable t) {
+                LogBus.append("[剪贴板] 写入本机失败：" + t);
+            }
+        });
+    }
+
+    /** 本机剪贴板 → 远端；只在内容变化且发送成功时更新 cbLast */
+    private void pushClipboard() {
+        try {
+            if (cbMgr == null || !cbMgr.hasPrimaryClip()) return;
+            ClipData clip = cbMgr.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            CharSequence cs = clip.getItemAt(0).coerceToText(this);
+            if (cs == null) return;
+            String s = cs.toString();
+            if (s.isEmpty() || s.equals(cbLast)) return;
+            cbLast = s;
+            if (cbFromRemote) {          // 刚从容器同步过来的内容，不再回写
+                cbFromRemote = false;
+                return;
+            }
+            // 主通道：容器内 xclip 直接写 X CLIPBOARD（x11vnc 的 CutText 在部分构建不可用）
+            boolean ok = ClipboardBridge.push(this, s);
+            // 兜底：RFB ClientCutText（部分 x11vnc 只写 CUTBUFFER0，对 PyCharm 无效）
+            if (!ok && client != null) client.sendClipboard(s);
+            if (ok) LogBus.append("[剪贴板] 手机 → 容器 " + s.length() + " 字符");
+        } catch (Throwable t) {
+            LogBus.append("[剪贴板] 读取本机失败：" + t);
+        }
+    }
+
+    /** 容器内 CLIPBOARD 变化 → 本机剪贴板（1 s 轮询 clip_out.txt，纯本地文件读） */
+    private void pullClipboardFromContainer() {
+        try {
+            String t = ClipboardBridge.pull(this);
+            if (t == null || t.isEmpty() || t.equals(cbLast)) return;
+            cbLast = t;
+            cbFromRemote = true;
+            if (cbMgr != null) cbMgr.setPrimaryClip(ClipData.newPlainText("PyCharm", t));
+            LogBus.append("[剪贴板] 容器 → 手机 " + t.length() + " 字符");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 从别的 App 复制后切回来：Android 10+ 后台读不到剪贴板，只能靠窗口获得焦点时补推
+        if (hasFocus) pushClipboard();
+    }
+
+    // ---------------- IDE 生命周期提示 ----------------
+    private String lastIdeState = "";
+    private final Runnable statePoll = new Runnable() {
+        @Override public void run() {
+            if (finished || !resumed) return;
+            pullClipboardFromContainer();
+            String st = IdeState.read(DisplayActivity.this);
+            if (!st.isEmpty() && !st.equals(lastIdeState)) {
+                onIdeStateChanged(lastIdeState, st);
+                lastIdeState = st;
+            }
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    private void onIdeStateChanged(String from, String to) {
+        switch (to) {
+            case IdeState.RESTARTING:
+                status.setVisibility(View.VISIBLE);
+                status.setText("PyCharm 正在重启，桌面与 VNC 保持，稍候…");
+                Toast.makeText(this, "PyCharm 正在重启…", Toast.LENGTH_SHORT).show();
+                LogBus.append("[ide] PyCharm 内重启，X/VNC 不中断");
+                break;
+            case IdeState.RUNNING:
+                if (IdeState.RESTARTING.equals(from) || IdeState.CRASHED.equals(from)) {
+                    status.setVisibility(View.GONE);
+                    Toast.makeText(this, "PyCharm 已重新就绪", Toast.LENGTH_SHORT).show();
+                    LogBus.append("[ide] PyCharm 已重新就绪");
+                }
+                break;
+            case IdeState.EXITED:
+                status.setVisibility(View.VISIBLE);
+                status.setText("PyCharm 已退出，容器已停止。点「重连」可重新启动");
+                Toast.makeText(this, "PyCharm 已退出，容器已停止", Toast.LENGTH_LONG).show();
+                LogBus.append("[ide] PyCharm 正常退出，容器已停止");
+                break;
+            case IdeState.CRASHED:
+                status.setVisibility(View.VISIBLE);
+                status.setText("PyCharm 异常退出，正在自动重启…");
+                LogBus.append("[ide] PyCharm 异常退出，等待自动重启");
+                break;
+            default:
+                break;
+        }
     }
 
     @Override
@@ -620,6 +745,10 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
     protected void onDestroy() {
         finished = true;
         resumed = false;
+        ui.removeCallbacks(statePoll);
+        if (cbMgr != null) {
+            try { cbMgr.removePrimaryClipChangedListener(clipListener); } catch (Throwable ignored) {}
+        }
         stopLogPump();
         if (logIo != null) logIo.shutdownNow();
         if (client != null) client.close();

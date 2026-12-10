@@ -66,7 +66,8 @@ libgbm1 libfreetype6 libfontconfig1 libxrender1 \
 libxi6 libxtst6 libxrandr2 libxext6 libxfixes3 \
 libxt6t64 libsm6 libice6 \
 libglib2.0-0t64 libasound2t64 \
-procps psmisc"
+procps psmisc \
+python3 python3-pip python3-venv"
 if ! apt-get install -y --no-install-recommends $DEPS; then
   echo "[warn] 首次 apt 安装失败，收敛 dpkg 后重试一次"
   dpkg --configure -a || true

@@ -16,10 +16,14 @@ VL=/root/vnc.log
 START=$(date +%s)
 : > "$LOG"; : > "$XL"; : > "$VL"
 PORT_FILE=/opt/host/vnc_port
+STATE_FILE=/opt/host/ide_state
 rm -f "$PORT_FILE" /root/.vnc_port
+# 状态机：starting → running → restarting → running / exited | crashed
+state() { printf '%s\n' "$1" > "$STATE_FILE" 2>/dev/null || true; }
+state starting
 
 say() { echo "[run-ide +$(( $(date +%s) - START ))s] $*" | tee -a "$LOG"; }
-say "run-ide.sh v1.14.8 · 自动分配 display 与 VNC 端口 · IDE 退出后自动重启"
+say "run-ide.sh v1.14.9 · 自动分配 display 与 VNC 端口 · IDE 内重启不断线，退出后容器停止"
 
 # 精确按进程名清理上一次残留。pkill -f 在 proot 下可能因 /proc 参数匹配不到，
 # 这里用 -x 匹配 comm，并轮询等待真正退出；旧 Xvfb 会占住 /tmp/.X11-unix/X1，
@@ -43,6 +47,7 @@ for d in 1 2 3 4 5; do
 done
 
 cleanup() {
+  [ -n "${CLIP_WATCH_PID:-}" ] && kill -9 "$CLIP_WATCH_PID" >/dev/null 2>&1
   pkill -9 -x pycharm >/dev/null 2>&1 || true
   pkill -9 -f "$IDE_DIR/" >/dev/null 2>&1 || true
   pkill -9 -x Xvfb >/dev/null 2>&1 || true
@@ -51,6 +56,37 @@ cleanup() {
 }
 trap 'cleanup' EXIT
 trap 'cleanup; exit 143' INT TERM HUP
+
+# proot 把 Android 的 gid 直接透传，容器 /etc/group 里没有这些 GID，bash 每次
+# 启终端都会打一行 “groups: cannot find name for group ID 3003”。按当前进程的
+# groups 补齐占位项，只影响显示，不动权限。
+fill_groups() {
+  local gid
+  for gid in $(awk '/^Groups:/ {for (i=2; i<=NF; i++) print $i}' /proc/self/status 2>/dev/null); do
+    grep -q "^[^:]*:[^:]*:$gid:" /etc/group 2>/dev/null && continue
+    printf 'aid_%s:x:%s:\n' "$gid" "$gid" >> /etc/group 2>/dev/null || true
+  done
+}
+fill_groups
+
+# PyCharm 新建解释器要用 venv/ensurepip；老装机器的 rootfs 里可能没有 pip，
+# 在后台补齐，不阻塞 IDE 启动；成功后打标记，之后不再检查。
+ensure_pip() {
+  [ -f /opt/host/.pip_ready ] && return 0
+  if command -v pip3 >/dev/null 2>&1 && python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+    touch /opt/host/.pip_ready; return 0
+  fi
+  say "后台补齐 python3-pip / python3-venv（首次约 1 分钟，不影响 IDE 使用）"
+  { dpkg --configure -a || true; } >>"$LOG" 2>&1
+  if apt-get install -y --no-install-recommends python3 python3-pip python3-venv >>"$LOG" 2>&1; then
+    ln -sf "$(command -v pip3 2>/dev/null || echo /usr/bin/pip3)" /usr/local/bin/pip 2>/dev/null || true
+    touch /opt/host/.pip_ready
+    say "python3-pip / python3-venv 就绪，新建 venv 可直接用 pip"
+  else
+    say "python3-pip 安装失败（可稍后重试，或在终端用 python3 -m ensurepip）"
+  fi
+}
+ensure_pip &
 
 # 读 /proc/net/tcp 判断某端口是否 LISTEN（不依赖 bash /dev/tcp，也不依赖 ss/netstat）
 port_listen() {
@@ -233,34 +269,120 @@ if [ ! -x "$LAUNCHER" ]; then LAUNCHER="$IDE_DIR/bin/pycharm.sh"; fi
 say "启动器：$(basename "$LAUNCHER")"
 # IDE 守护循环：PyCharm 自己「Restart IDE」会退出 JVM，旧脚本随之退出并杀掉 Xvfb/x11vnc，
 # 表现为整个 App 关闭。这里保持 X/VNC 常驻，IDE 退出后自动重新拉起。
+# 剪贴板桥：x11vnc 0.9.16 在部分构建里不转发 CLIPBOARD（只写 CUTBUFFER0），
+# PyCharm 读 CLIPBOARD 就永远粘贴不到手机复制的内容。这里用容器内 xclip
+# 直接操作 X 选择：App 写 clip_in.txt → 这里写入 CLIPBOARD；CLIPBOARD 变化
+# → 写 clip_out.txt 供 App 读取。整个循环只有 xclip 子进程，不经过 proot。
+ensure_xclip() {
+  command -v xclip >/dev/null 2>&1 && return 0
+  say "后台安装 xclip（剪贴板同步需要，约 20 s）"
+  { dpkg --configure -a || true; } >>"$LOG" 2>&1
+  apt-get install -y --no-install-recommends xclip >>"$LOG" 2>&1
+  command -v xclip >/dev/null 2>&1
+}
+
+clip_watch() {
+  local last_in="" last_out="" cur b64
+  : > /opt/host/clip_out.txt 2>/dev/null || true
+  while true; do
+    if [ -s /opt/host/clip_in.txt ]; then
+      b64=$(head -c 262144 /opt/host/clip_in.txt 2>/dev/null)
+      if [ -n "$b64" ] && [ "$b64" != "$last_in" ]; then
+        if printf '%s' "$b64" | base64 -d 2>/dev/null | DISPLAY=":$DISP" xclip -selection clipboard -i 2>/dev/null; then
+          last_in="$b64"
+          say "剪贴板：手机 → PyCharm 已写入"
+        fi
+      fi
+    fi
+    # 读回 CLIPBOARD：PyCharm 内 Ctrl+C 后 1.5 s 内同步到手机
+    cur=$(DISPLAY=":$DISP" timeout 1 xclip -selection clipboard -o 2>/dev/null | base64 -w0 2>/dev/null)
+    if [ -n "$cur" ] && [ "$cur" != "$last_out" ]; then
+      last_out="$cur"
+      printf '%s' "$cur" > /opt/host/clip_out.txt 2>/dev/null || true
+    fi
+    sleep 1.5
+  done
+}
+
+if ensure_xclip; then
+  clip_watch &
+  CLIP_WATCH_PID=$!
+  say "剪贴板桥已启动（双向，容器内 xclip）"
+else
+  say "xclip 不可用，剪贴板退回 RFB CutText 通道"
+fi
+
 FAILS=0
+EXTERNAL_PID=""
 while true; do
+  if [ -n "$EXTERNAL_PID" ]; then
+    # JetBrains Restarter 已经拉起新实例：只观察它，不再重复启动，否则会跑两个 IDE
+    say "等待 Restarter 拉起的 PyCharm 结束 pid=$EXTERNAL_PID"
+    TICKS=0
+    while kill -0 "$EXTERNAL_PID" 2>/dev/null; do
+      # 新实例通常 5~10 s 出窗口；到点后把状态切回 running，App 的「正在重启」提示收掉
+      TICKS=$((TICKS + 1))
+      if [ "$TICKS" = 5 ]; then state running; fi
+      NEW=$(pgrep -f "$IDE_DIR/" 2>/dev/null | head -1)
+      if [ -n "${NEW:-}" ] && [ "$NEW" != "$EXTERNAL_PID" ]; then
+        say "PyCharm 再次重启（新 pid=$NEW）"
+        EXTERNAL_PID="$NEW"
+      fi
+      sleep 2
+    done
+    state exited
+    say "PyCharm 已退出，容器停止（桌面与 VNC 一并关闭）"
+    cleanup
+    exit 0
+  fi
+
+  state running
   say "PyCharm 启动（$(basename "$LAUNCHER")，JBR 冷启动，首次 1~3 分钟）"
   ( cd "$IDE_DIR" && "$LAUNCHER" ) >>"$LOG" 2>&1 &
   IDE_PID=$!
   say "PyCharm 进程已拉起 pid=$IDE_PID"
   wait "$IDE_PID"
   CODE=$?
-  say "PyCharm 退出（exit=$CODE），桌面与 VNC 保持，准备重启 IDE"
-  FAILS=$((FAILS + 1))
+  say "PyCharm 退出（exit=$CODE）"
 
-  # JetBrains Restarter 可能已自行拉起新进程：最多等 15 s 观察，避免和它同时跑两个实例
-  sleep 2
-  RESTARTED=0
-  for i in $(seq 1 15); do
-    if pgrep -f "$IDE_DIR/" >/dev/null 2>&1; then RESTARTED=1; break; fi
+  # 「File → Restart IDE」时 Restarter 先退出旧 JVM、再拉起新实例；
+  # 给 10 s 观察窗，出现新进程就复用当前 X/VNC，容器不退出。
+  state restarting
+  NEWPID=""
+  for i in $(seq 1 4); do
+    CAND=$(pgrep -f "$IDE_DIR/" 2>/dev/null | head -1)
+    # 启动器退出瞬间 pgrep 可能抓到即将消失的包装进程，要求候选还能活 2 s 才算重启
+    if [ -n "${CAND:-}" ] && [ "$CAND" != "$IDE_PID" ] && kill -0 "$CAND" 2>/dev/null; then
+      sleep 2
+      if kill -0 "$CAND" 2>/dev/null; then NEWPID="$CAND"; break; fi
+    fi
     sleep 1
   done
-  if [ "$RESTARTED" = 1 ]; then
-    say "检测到 PyCharm 已在自行重启，等待该实例结束"
-    while pgrep -f "$IDE_DIR/" >/dev/null 2>&1; do sleep 2; done
-    say "PyCharm 实例已结束"
+  if [ -n "$NEWPID" ]; then
+    say "检测到 PyCharm 正在自行重启（新 pid=$NEWPID），桌面与 VNC 保持"
+    EXTERNAL_PID="$NEWPID"
+    FAILS=0
+    continue
   fi
 
-  if [ "$FAILS" -ge 5 ]; then
-    say "IDE 连续退出 $FAILS 次，延长等待 60 s（可点「退出」结束）"
-    sleep 60
-  else
-    sleep 4
+  # 没有新实例：用户主动退出（0/130/143）就结束容器，App 的前台服务随之停止
+  case "$CODE" in
+    0|130|143)
+      state exited
+      say "PyCharm 已退出，容器停止（桌面与 VNC 一并关闭）"
+      cleanup
+      exit 0
+      ;;
+  esac
+
+  # 非正常退出（崩溃/OOM）：最多自愈 2 次，仍失败则停容器并留 crashed 状态
+  FAILS=$((FAILS + 1))
+  state crashed
+  if [ "$FAILS" -gt 2 ]; then
+    say "PyCharm 连续异常退出（exit=$CODE），停止容器；详见 /root/ide.log"
+    cleanup
+    exit "$CODE"
   fi
+  say "PyCharm 异常退出（exit=$CODE），5 s 后自动重启（第 $FAILS 次）"
+  sleep 5
 done

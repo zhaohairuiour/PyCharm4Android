@@ -7,9 +7,9 @@
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#)
 [![Arch](https://img.shields.io/badge/arch-arm64-00E5FF?style=flat-square)](#)
 [![Root](https://img.shields.io/badge/root-not%20required-41E3A0?style=flat-square)](#)
-[![UI](https://img.shields.io/badge/UI-v1.14.8-3D7BFF?style=flat-square)](#)
+[![UI](https://img.shields.io/badge/UI-v1.14.9-3D7BFF?style=flat-square)](#)
 
-[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.8-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
+[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.9-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
 
 </div>
 
@@ -26,6 +26,17 @@
 IDE 本体是 JetBrains 官方 Linux arm64 发行版，安装时按需下载，不塞进 APK。社区版 2022.3–2025.3、专业版 2022.3–2026.3.0.1 可选。
 
 ![PyCharm 欢迎页](docs/screenshots/screenshot-welcome.png)
+
+## v1.14.9 更新：剪贴板双向同步、双指只滚轮、IDE 退出即停容器
+
+- 剪贴板：改为**容器内 xclip 直连 X CLIPBOARD**。此前的 RFB CutText 在 Ubuntu 的 x11vnc 0.9.16 上实测只写进 `CUTBUFFER0`，而 PyCharm 读的是 `CLIPBOARD`，所以“手机复制了粘贴不出来”。现在 `run-ide.sh` 起一个 `clip_watch` 循环：App 写 `/opt/host/clip_in.txt` → 写入 CLIPBOARD；CLIPBOARD 变化 → 写 `/opt/host/clip_out.txt` → App 读到后写系统剪贴板。两端都是文件读写，不额外拉起 proot 进程；xclip 缺失时自动退回 RFB CutText。
+- 剪贴板（App 侧）：补上 `addPrimaryClipChangedListener`。1.14.8 只在“连上 VNC”和“窗口重新获得焦点”时推剪贴板，在本 App 内复制根本不会触发推送，这是复制不同步的直接原因。
+- 双指手势：明确只做滚轮/缩放。原来两指先后落下容易先触发 500 ms 长按，松手就变成右键；现在只要本次按下过程中出现过第二根手指，整段手势都不再发送左键/右键。右键改用「长按后松手」或工具栏「右键」。
+- IDE 生命周期：`run-ide.sh` 区分「IDE 内重启」和「用户退出」。`File → Restart IDE` 时 Restarter 会拉起新进程，脚本检测到新 PID 就保持 Xvfb/x11vnc 常驻并继续托管；**用户退出 PyCharm 则结束容器**，App 前台服务随之停止，不再无限重启。崩溃（非 0/130/143）最多自愈 2 次，仍失败就停容器保留 `crashed` 状态。
+- 状态提示：新增 `/opt/host/ide_state`（`starting`/`running`/`restarting`/`exited`/`crashed`），App 每秒读一次——重启时提示「PyCharm 正在重启…」，退出时提示「PyCharm 已退出，容器已停止」，异常退出提示自动重启。
+- Python 环境：`setup.sh` 增加 `python3-pip python3-venv`，`run-ide.sh` 对老安装做后台补齐并软链 `pip`，修掉终端里 `pip: command not found`，PyCharm 新建 venv 也能直接装包。
+- 终端噪音：按 `/proc/self/status` 的 Groups 补齐 `/etc/group` 占位项，消除每开一个终端就出现的 `groups: cannot find name for group ID 3003`。
+- 顺带修正 VNC 请求计数：`ServerCutText`/`Bell` 不再额外补发一次 `FramebufferUpdateRequest`，避免请求越积越多导致画面滞后。
 
 ## v1.14.8 更新：点击响应优化（目标点击 3 秒内出画面）
 
@@ -171,7 +182,8 @@ APK
 
 | 版本 | 日期 | 体积 | SHA-256 | APK |
 |---|---|---|---|---|
-| v1.14.8 | 2026-12-10 | 299 KB | [`965e372ec077…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.8-arm64.apk) |
+| v1.14.9 | 2026-12-10 | 305 KB | [`3bb9efdd7e38…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.9-arm64.apk) |
+| v1.14.8 | 2026-12-10 | 299 KB | [`965e372ec077…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.9-arm64.apk) |
 | v1.14.7 | 2026-12-09 | 299 KB | [`2dc800d720a4…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk) |
 | v1.14.6 | 2026-11-28 | 298 KB | [`32c0bd186555…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.6-arm64.apk) |
 | v1.14.5 | 2026-11-28 | 298 KB | [`c0de9fdc4b14…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.5-arm64.apk) |
@@ -212,11 +224,11 @@ APK
 
 所有 APK 也放在 [`docs/apk/`](docs/apk/)，GitHub Pages 直接提供下载。覆盖安装保留容器与已下载的 IDE。
 
-> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.8-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
+> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.9-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
 
 ## 安装
 
-1. 下载 `PyCharm4Android-1.14.8-arm64.apk`，允许“安装未知应用”；
+1. 下载 `PyCharm4Android-1.14.9-arm64.apk`，允许“安装未知应用”；
 2. 打开应用点「开始安装」：自动下载 Ubuntu base（约 30 MB）、校验 SHA-256、解包、apt 安装 X11/VNC，再下载 PyCharm（750 MB–1.3 GB）；
 3. 点「启动 PyCharm」进入桌面。首次 JVM 冷启动 1–3 分钟，之后连接 App 从 `/opt/host/vnc_port` 读取的实际端口（5901–5905）。
 

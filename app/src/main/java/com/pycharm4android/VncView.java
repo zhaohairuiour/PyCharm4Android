@@ -27,7 +27,7 @@ import java.util.List;
  * 直接绘制 RFB 帧缓冲的视图。
  * 触摸模型：单指拖动 = 移动鼠标（mask 0，不按键）；轻点 = 左键单击；长按 0.5 s 有震动反馈，
  * 长按后移动 = 按住左键拖拽，长按后直接松手 = 右键单击；
- * 双指 = 缩放/平移。鼠标指针优先用服务端 Cursor 伪编码的形状，收不到时画内置箭头。
+ * 双指 = 缩放/滚动/平移（不再触发右键）；右键 = 长按后松手。鼠标指针优先用服务端 Cursor 伪编码的形状，收不到时画内置箭头。
  */
 public class VncView extends View {
 
@@ -67,6 +67,8 @@ public class VncView extends View {
     private final Runnable flushUpdates = this::flushUpdates;
     private boolean hasPointer = false;
     private boolean rightClickNext = false;
+    /** 本次按下过程中出现过第二根手指：整段手势按滚轮/缩放处理，松手不再触发左键或右键 */
+    private boolean multiUsed = false;
     private boolean downPending = false;
     private boolean longArmed = false;
     private boolean dragging = false;
@@ -83,10 +85,6 @@ public class VncView extends View {
     private int twoMode = TWO_UNDECIDED;
     private float twoLastCy = 0f, wheelAccum = 0f, twoSlopPx = 0f, wheelStepPx = 0f;
 
-    // 双指轻点 = 右键（长按之外的第二条可靠路径）
-    private boolean twoTapCandidate = false;
-    private long twoTapStart = 0L;
-    private float twoTapX = 0f, twoTapY = 0f, twoTapMax = 0f;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private static int hintCount = 0;
@@ -107,12 +105,13 @@ public class VncView extends View {
 
     private final Runnable longPress = () -> {
         // 只按时间判定：手指按住时的轻微位移不再影响（Handler 可能早 1~2 ms 触发，这里不再二次校验）
-        if (downPending && !longArmed && !dragging) armLongPress();
+        if (downPending && !longArmed && !dragging && !multiUsed) armLongPress();
     };
 
     /** 进入长按状态：震动 + Toast + 日志，只做一次。随后移动才按左键，直接松手发右键。 */
     private void armLongPress() {
-        if (longArmed || !downPending || dragging || client == null) return;
+        // 双指手势（滚动/缩放）不参与长按，否则两指先后落下很容易被判成右键
+        if (longArmed || !downPending || dragging || multiUsed || client == null) return;
         longArmed = true;
         buzz();   // 直接震动，不依赖系统触感开关
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS,
@@ -389,6 +388,7 @@ public class VncView extends View {
                 longArmed = false;
                 dragging = false;
                 downTime = SystemClock.uptimeMillis();
+                multiUsed = false;
                 touchX = e.getX();
                 touchY = e.getY();
                 touchAt = downTime;
@@ -400,6 +400,7 @@ public class VncView extends View {
             }
             case MotionEvent.ACTION_POINTER_DOWN: {
                 ui.removeCallbacks(longPress);
+                multiUsed = true;
                 downPending = false;
                 longArmed = false;
                 if (dragging) { client.pointer(curX, curY, 0); dragging = false; }
@@ -413,11 +414,6 @@ public class VncView extends View {
                     twoMode = TWO_UNDECIDED;
                     twoLastCy = pinchStartCy;
                     wheelAccum = 0f;
-                    twoTapCandidate = true;
-                    twoTapStart = SystemClock.uptimeMillis();
-                    twoTapX = pinchStartCx;
-                    twoTapY = pinchStartCy;
-                    twoTapMax = 0f;
                 }
                 return true;
             }
@@ -457,10 +453,6 @@ public class VncView extends View {
                     } else {
                         panX = pinchStartPanX + (cx - pinchStartCx);   // 纯横向两指平移
                     }
-                    if (twoTapCandidate) {
-                        twoTapMax = Math.max(twoTapMax, (float) Math.hypot(cx - twoTapX, cy - twoTapY));
-                        if (twoTapMax > 24f * getResources().getDisplayMetrics().density) twoTapCandidate = false;
-                    }
                     postInvalidate();
                 } else {
                     float moved = (float) Math.hypot(e.getX() - downRawX, e.getY() - downRawY);
@@ -488,20 +480,6 @@ public class VncView extends View {
                 pinchStartDist = 0;
                 twoMode = TWO_UNDECIDED;
                 wheelAccum = 0f;
-                if (twoTapCandidate && e.getPointerCount() == 2) {
-                    long held = SystemClock.uptimeMillis() - twoTapStart;
-                    if (held <= 400 && twoTapMax <= 24f * getResources().getDisplayMetrics().density) {
-                        float mx = (e.getX(0) + e.getX(1)) / 2f;
-                        float my = (e.getY(0) + e.getY(1)) / 2f;
-                        int fx = clampX((int) ((mx - dst.left) / s));
-                        int fy = clampY((int) ((my - dst.top) / s));
-                        client.pointer(fx, fy, 4);
-                        client.pointer(fx, fy, 0);
-                        Toast.makeText(getContext(), "双指轻点 = 右键", Toast.LENGTH_SHORT).show();
-                        LogBus.append("[触摸] 双指轻点 → 右键 " + fx + "," + fy);
-                    }
-                }
-                twoTapCandidate = false;
                 return true;
             }
             case MotionEvent.ACTION_UP: {
@@ -513,6 +491,9 @@ public class VncView extends View {
                 if (dragging) {
                     client.pointer(curX, curY, 0);
                     dragging = false;
+                } else if (multiUsed) {
+                    // 双指滚动/缩放结束：不补点击，避免误触右键菜单
+                    LogBus.append("[触摸] 双指手势结束（模式=" + twoMode + "），不发送点击");
                 } else if (longArmed || (downPending && elapsed >= longPressTimeout)) {
                     if (!longArmed) armLongPress();   // 一次 MOVE 都没收到也能给出震动/Toast
                     // 长按后没有拖动：按右键，等价于桌面端 context menu
