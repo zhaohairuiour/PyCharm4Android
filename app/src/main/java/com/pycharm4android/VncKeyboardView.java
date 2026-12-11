@@ -29,8 +29,9 @@ public class VncKeyboardView extends EditText {
         setTextColor(0x00000000);
         setCursorVisible(false);
         setSingleLine(false);
+        // 不能用 TYPE_TEXT_VARIATION_VISIBLE_PASSWORD：那会让系统输入法切到“密码键盘”
+        // 模式，没有候选词、也不能打中文。这里用普通多行文本 + 关闭联想即可。
         setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);

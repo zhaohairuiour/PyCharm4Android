@@ -81,7 +81,7 @@ public class VncView extends View {
     // 双指手势：捏合 = 缩放；双指纵向滑动 = 滚轮（横向分量仍用于平移）
     private float pinchStartDist = 0f, pinchStartZoom = 1f, pinchStartPanX = 0f, pinchStartPanY = 0f;
     private float pinchStartCx = 0f, pinchStartCy = 0f;
-    private static final int TWO_UNDECIDED = 0, TWO_PINCH = 1, TWO_WHEEL = 2;
+    private static final int TWO_UNDECIDED = 0, TWO_PINCH = 1, TWO_WHEEL = 2, TWO_PAN = 3;
     private int twoMode = TWO_UNDECIDED;
     private float twoLastCy = 0f, wheelAccum = 0f, twoSlopPx = 0f, wheelStepPx = 0f;
 
@@ -423,11 +423,19 @@ public class VncView extends View {
                     float cx = (e.getX(0) + e.getX(1)) / 2f;
                     float cy = (e.getY(0) + e.getY(1)) / 2f;
                     float dDist = Math.abs(d - pinchStartDist);
+                    float rel = pinchStartDist > 0f ? dDist / pinchStartDist : 0f;
                     float dVert = Math.abs(cy - pinchStartCy);
+                    float dHoriz = Math.abs(cx - pinchStartCx);
                     if (twoMode == TWO_UNDECIDED) {
-                        // 明确两指间距变化才进入缩放；否则纵向位移按滚轮处理
-                        if (dDist > twoSlopPx && dDist > dVert) twoMode = TWO_PINCH;
-                        else if (dVert > twoSlopPx) twoMode = TWO_WHEEL;
+                        // 判定一次就锁定，避免滚到一半突然变成缩放：
+                        // 缩放要求间距相对变化 ≥18% 且明显大于平移量，否则一律按滚动/平移处理
+                        if (rel >= 0.18f && dDist > dVert * 1.6f) {
+                            twoMode = TWO_PINCH;
+                        } else if (dVert > twoSlopPx && dVert >= dHoriz) {
+                            twoMode = TWO_WHEEL;
+                        } else if (dHoriz > twoSlopPx) {
+                            twoMode = TWO_PAN;
+                        }
                     }
                     if (twoMode == TWO_PINCH) {
                         zoom = Math.max(0.5f, Math.min(6f, pinchStartZoom * (d / pinchStartDist)));
@@ -450,8 +458,9 @@ public class VncView extends View {
                             client.pointer(curX, curY, 0);
                             wheelAccum += wheelStepPx;
                         }
-                    } else {
-                        panX = pinchStartPanX + (cx - pinchStartCx);   // 纯横向两指平移
+                    } else if (twoMode == TWO_PAN) {
+                        panX = pinchStartPanX + (cx - pinchStartCx);
+                        panY = pinchStartPanY + (cy - pinchStartCy);
                     }
                     postInvalidate();
                 } else {
