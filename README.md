@@ -7,9 +7,9 @@
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#)
 [![Arch](https://img.shields.io/badge/arch-arm64-00E5FF?style=flat-square)](#)
 [![Root](https://img.shields.io/badge/root-not%20required-41E3A0?style=flat-square)](#)
-[![UI](https://img.shields.io/badge/UI-v1.14.9-3D7BFF?style=flat-square)](#)
+[![UI](https://img.shields.io/badge/UI-v1.15.0-3D7BFF?style=flat-square)](#)
 
-[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.9-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
+[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.0-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
 
 </div>
 
@@ -21,11 +21,21 @@
 
 - **Linux 用户态**：Ubuntu 24.04 arm64 rootfs，Termux 版 proot 免 root 运行；
 - **X 显示**：Xvfb 虚拟屏 + openbox 窗口管理 + x11vnc 自动分配 5901–5905 端口；
-- **渲染与输入**：自研原生 RFB 客户端直接写 `Bitmap`，单指移动/轻点/长按拖拽、双指缩放、双指上下滑=滚轮、双指轻点=右键、自绘软键盘注入 keysym。
+- **渲染与输入**：自研原生 RFB 客户端直接写 `Bitmap`，单指移动/轻点/长按拖拽、双指缩放、双指上下滑=滚轮、双指轻点=右键、**系统输入法（IME）**直连 X keysym（中文走 Unicode keysym，服务端动态映射 keycode）。
 
 IDE 本体是 JetBrains 官方 Linux arm64 发行版，安装时按需下载，不塞进 APK。社区版 2022.3–2025.3、专业版 2022.3–2026.3.0.1 可选。
 
 ![PyCharm 欢迎页](docs/screenshots/screenshot-welcome.png)
+
+## v1.15.0 更新：改用系统输入法，删掉内置软键盘
+
+- 「键盘」按钮改为直接拉起**系统输入法**（Gboard / 搜狗 / 讯飞 / 百度输入法都行），不再弹应用内自绘的 QWERTY。手机自带的中文、英文、手写、语音输入全部可用。
+- 新增「输入法」按钮调用系统输入法选择器（`showInputMethodPicker`），多语言/五笔/双拼切换走系统设置，App 不再自己实现键盘布局。
+- 输入转发：隐藏的 `EditText` 接收 IME 的 `commitText`，逐字符转成 keysym 发给 X。ASCII 直接用 Latin-1 keysym，非 ASCII 用 Unicode keysym（`0x01000000|码点`）——本机实测 x11vnc 会为未映射的 keysym 动态分配 keycode（`xmodmap -pke` 可见 `keycode 93 = U4E2D`），所以中文能直接打进 PyCharm。
+- 窗口改为 `SOFT_INPUT_ADJUST_RESIZE`：系统键盘弹出时画布上移、不被键盘挡住，收起后恢复全屏。
+- 保留一行「修饰键/导航键」：Ctrl / Alt / Shift（可锁定）、Esc、Tab、方向键、PgUp/PgDn、右键、缩放，这些普通输入法打不出来，仍放在底部控制坞里，可横向滑动。
+- 删除 `SoftKeysView`（六行自绘键盘，约 4 KB 代码）：功能已被系统输入法 + 修饰键条完全覆盖。
+- 体积：312,195 B → 308,099 B。
 
 ## v1.14.9 更新：剪贴板双向同步、双指只滚轮、IDE 退出即停容器
 
@@ -182,8 +192,9 @@ APK
 
 | 版本 | 日期 | 体积 | SHA-256 | APK |
 |---|---|---|---|---|
-| v1.14.9 | 2026-12-10 | 305 KB | [`3bb9efdd7e38…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.9-arm64.apk) |
-| v1.14.8 | 2026-12-10 | 299 KB | [`965e372ec077…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.9-arm64.apk) |
+| v1.15.0 | 2026-12-11 | 301 KB | [`b5bd7cc72ed7…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.0-arm64.apk) |
+| v1.14.9 | 2026-12-10 | 305 KB | [`3bb9efdd7e38…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.0-arm64.apk) |
+| v1.14.8 | 2026-12-10 | 299 KB | [`965e372ec077…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.0-arm64.apk) |
 | v1.14.7 | 2026-12-09 | 299 KB | [`2dc800d720a4…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk) |
 | v1.14.6 | 2026-11-28 | 298 KB | [`32c0bd186555…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.6-arm64.apk) |
 | v1.14.5 | 2026-11-28 | 298 KB | [`c0de9fdc4b14…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.5-arm64.apk) |
@@ -224,11 +235,11 @@ APK
 
 所有 APK 也放在 [`docs/apk/`](docs/apk/)，GitHub Pages 直接提供下载。覆盖安装保留容器与已下载的 IDE。
 
-> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.9-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
+> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.0-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
 
 ## 安装
 
-1. 下载 `PyCharm4Android-1.14.9-arm64.apk`，允许“安装未知应用”；
+1. 下载 `PyCharm4Android-1.15.0-arm64.apk`，允许“安装未知应用”；
 2. 打开应用点「开始安装」：自动下载 Ubuntu base（约 30 MB）、校验 SHA-256、解包、apt 安装 X11/VNC，再下载 PyCharm（750 MB–1.3 GB）；
 3. 点「启动 PyCharm」进入桌面。首次 JVM 冷启动 1–3 分钟，之后连接 App 从 `/opt/host/vnc_port` 读取的实际端口（5901–5905）。
 

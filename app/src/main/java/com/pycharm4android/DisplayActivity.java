@@ -37,7 +37,8 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
 
     private VncView vncView;
     private VncKeyboardView imeInput;
-    private SoftKeysView softKeys;
+    /** 系统输入法是否处于我们主动打开的状态（用于「键盘」按钮做开关） */
+    private boolean imeOn = false;
     private TextView status;
     private LinearLayout logPanel;
     private LinearLayout dock;
@@ -83,6 +84,8 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // 系统输入法弹出时把画布让上去（标准行为），不要盖住底部、也不要把整个窗口推走
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
 
@@ -96,12 +99,6 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
         imeInput = new VncKeyboardView(this);
         root.addView(imeInput, new FrameLayout.LayoutParams(2, 2, Gravity.LEFT | Gravity.TOP));
 
-        softKeys = new SoftKeysView(this, imeInput, this::toggleIme);
-        FrameLayout.LayoutParams skp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        skp.bottomMargin = dp(90);
-        softKeys.setVisibility(View.GONE);
-        root.addView(softKeys, skp);
 
         buildLogPanel(root);
         buildToolbar(root);
@@ -228,8 +225,8 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
         primary.setOrientation(LinearLayout.HORIZONTAL);
         primary.setGravity(Gravity.CENTER_VERTICAL);
         primary.addView(pill("收起 ▾", v -> setDockCollapsed(true)));
-        primary.addView(pill("键盘", v -> toggleSoftKeys()));
-        primary.addView(pill("中文", v -> toggleIme()));
+        primary.addView(pill("键盘", v -> toggleIme()));
+        primary.addView(pill("输入法", v -> pickIme()));
         primary.addView(pill("日志", v -> toggleLogs()));
         primary.addView(pill("诊断", v -> diagnose()));
         primary.addView(pill("重连", v -> {
@@ -297,10 +294,7 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
         vncView.setLayoutParams(vncParams);
         logParams.bottomMargin = collapsed ? dp(46) : dp(94);
         logPanel.setLayoutParams(logParams);
-        if (collapsed) {
-            softKeys.setVisibility(View.GONE);
-            hideIme();
-        }
+        if (collapsed) hideIme();
     }
 
     /** 圆角胶囊按钮 + 水波纹反馈，替代原来的灰色文字块 */
@@ -360,19 +354,30 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
                 (((latched & VncKeyboardView.MOD_SHIFT) != 0) ? "Shift" : ""));
     }
 
-    private void toggleSoftKeys() {
-        boolean show = softKeys.getVisibility() != View.VISIBLE;
-        softKeys.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show) hideIme();
+    /** 键盘按钮 = 系统输入法（Gboard/搜狗/讯飞都可以），不再使用内置自绘键盘 */
+    private void toggleIme() {
+        if (imeOn) { hideIme(); return; }
+        imeInput.setFocusableInTouchMode(true);
+        imeInput.requestFocus();
+        imeOn = true;
+        // 少数输入法要求视图先完成一次布局/焦点变化才肯弹出，延迟 80 ms 再 show 一次
+        imeInput.postDelayed(() -> VncKeyboardView.showIme(this, imeInput), 80);
+        LogBus.append("[输入法] 打开系统键盘");
     }
 
-    private void toggleIme() {
-        softKeys.setVisibility(View.GONE);
-        imeInput.requestFocus();
-        VncKeyboardView.showIme(this, imeInput);
+    /** 让用户选输入法（多语言/五笔/手写等），走系统设置而不是自己画键盘 */
+    private void pickIme() {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showInputMethodPicker();
+        } catch (Throwable t) {
+            LogBus.append("[输入法] 打开选择器失败：" + t);
+        }
     }
 
     private void hideIme() {
+        imeOn = false;
         VncKeyboardView.hideIme(this, imeInput);
     }
 
