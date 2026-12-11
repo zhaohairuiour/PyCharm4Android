@@ -63,7 +63,7 @@ public class VncView extends View {
     private boolean updateScheduled = false;
     private long lastFlushUptime = 0L;
     /** 合并窗口：把服务端一串小矩形攒到一帧再画，避免每条 RFB 消息都触发一次全屏重绘 */
-    private static final long FRAME_INTERVAL_MS = 16L;
+    private static final long FRAME_INTERVAL_MS = 20L;   // 约 50 fps 合帧，降低整屏合成压力
     private final Runnable flushUpdates = this::flushUpdates;
     private boolean hasPointer = false;
     private boolean rightClickNext = false;
@@ -102,6 +102,18 @@ public class VncView extends View {
         } catch (Throwable ignored) {
         }
     }
+
+    private final Runnable touchFxClear = () -> {
+        if (SystemClock.uptimeMillis() - touchAt < TOUCH_FX_MS) return;
+        if (touchAt == 0L) return;
+        touchAt = 0L;
+        int w = getWidth(), h = getHeight();
+        float s = fitScale() * zoom;
+        if (w <= 0 || h <= 0 || s <= 0f) { postInvalidate(); return; }
+        float pad = 18f * getResources().getDisplayMetrics().density;
+        invalidate((int) (touchX - pad), (int) (touchY - pad),
+                (int) (touchX + pad), (int) (touchY + pad));
+    };
 
     private final Runnable longPress = () -> {
         // 只按时间判定：手指按住时的轻微位移不再影响（Handler 可能早 1~2 ms 触发，这里不再二次校验）
@@ -294,18 +306,31 @@ public class VncView extends View {
         drawCursor(canvas);
     }
 
+    /** 静态触点圆环：不逐帧动画，避免每次点击后 260 ms 内反复整屏重绘 */
     private void drawTouchFx(Canvas canvas) {
         if (touchAt == 0L) return;
-        long dt = SystemClock.uptimeMillis() - touchAt;
-        if (dt < 0 || dt > TOUCH_FX_MS) { touchAt = 0L; return; }
-        float p = dt / (float) TOUCH_FX_MS;          // 0 → 1
-        float r = getResources().getDisplayMetrics().density * (10f + 16f * p);
+        if (SystemClock.uptimeMillis() - touchAt > TOUCH_FX_MS) { touchAt = 0L; return; }
         touchPaint.setStyle(Paint.Style.STROKE);
         touchPaint.setStrokeWidth(getResources().getDisplayMetrics().density * 2f);
         touchPaint.setColor(0xFF4FC3F7);
-        touchPaint.setAlpha((int) (200 * (1f - p)));
-        canvas.drawCircle(touchX, touchY, r, touchPaint);
-        if (dt < TOUCH_FX_MS) postInvalidateOnAnimation();
+        touchPaint.setAlpha(170);
+        canvas.drawCircle(touchX, touchY, getResources().getDisplayMetrics().density * 14f, touchPaint);
+    }
+
+    /** 只重绘光标旧/新位置附近，拖动时不再整屏刷新 */
+    private void redrawCursor(int oldX, int oldY, int newX, int newY) {
+        int w = getWidth(), h = getHeight();
+        float s = fitScale() * zoom;
+        if (w <= 0 || h <= 0 || s <= 0f) { postInvalidate(); return; }
+        float pad = 22f * getResources().getDisplayMetrics().density;
+        float ox = dst.left + oldX * s, oy = dst.top + oldY * s;
+        float nx = dst.left + newX * s, ny = dst.top + newY * s;
+        int l = (int) Math.floor(Math.min(ox, nx) - pad);
+        int t = (int) Math.floor(Math.min(oy, ny) - pad);
+        int r = (int) Math.ceil(Math.max(ox, nx) + pad);
+        int b = (int) Math.ceil(Math.max(oy, ny) + pad);
+        if ((r - l) * (long) (b - t) > (long) w * h / 2) { postInvalidate(); return; }
+        invalidate(l, t, r, b);
     }
 
     /** 优先用服务端 Cursor 伪编码的形状；收不到就画内置箭头，保证能看见指针 */
@@ -381,6 +406,7 @@ public class VncView extends View {
             case MotionEvent.ACTION_DOWN: {
                 downRawX = e.getX();
                 downRawY = e.getY();
+                int ox = curX, oy = curY;
                 curX = clampX((int) ((e.getX() - dst.left) / s));
                 curY = clampY((int) ((e.getY() - dst.top) / s));
                 hasPointer = true;
@@ -394,8 +420,9 @@ public class VncView extends View {
                 touchAt = downTime;
                 client.pointer(curX, curY, 0);     // 先把鼠标移到触点，不按键
                 ui.postDelayed(longPress, longPressTimeout);
+                ui.postDelayed(touchFxClear, TOUCH_FX_MS + 30);
                 LogBus.append("[触摸] DOWN " + curX + "," + curY);
-                postInvalidate();
+                redrawCursor(ox, oy, curX, curY);
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN: {
@@ -419,6 +446,7 @@ public class VncView extends View {
             }
             case MotionEvent.ACTION_MOVE: {
                 if (e.getPointerCount() >= 2 && pinchStartDist > 0) {
+                    int prevX = curX, prevY = curY;
                     float d = dist(e);
                     float cx = (e.getX(0) + e.getX(1)) / 2f;
                     float cy = (e.getY(0) + e.getY(1)) / 2f;
@@ -443,6 +471,7 @@ public class VncView extends View {
                         panY = pinchStartPanY + (cy - pinchStartCy);
                     } else if (twoMode == TWO_WHEEL) {
                         panX = pinchStartPanX + (cx - pinchStartCx);
+                        prevX = curX; prevY = curY;
                         curX = clampX((int) ((cx - dst.left) / s));
                         curY = clampY((int) ((cy - dst.top) / s));
                         float dy = cy - twoLastCy;
@@ -462,7 +491,11 @@ public class VncView extends View {
                         panX = pinchStartPanX + (cx - pinchStartCx);
                         panY = pinchStartPanY + (cy - pinchStartCy);
                     }
-                    postInvalidate();
+                    if (twoMode == TWO_PINCH || twoMode == TWO_PAN) {
+                        postInvalidate();          // 缩放/平移改变整幅映射，必须整屏
+                    } else {
+                        redrawCursor(prevX, prevY, curX, curY);
+                    }
                 } else {
                     float moved = (float) Math.hypot(e.getX() - downRawX, e.getY() - downRawY);
                     long elapsed = SystemClock.uptimeMillis() - downTime;
@@ -473,6 +506,7 @@ public class VncView extends View {
                     if (downPending && !longArmed && elapsed >= longPressTimeout) {
                         armLongPress();        // 不依赖 Handler：即使定时器被 UI 卡顿延迟，这里也能补上
                     }
+                    int prevX = curX, prevY = curY;
                     curX = clampX((int) ((e.getX() - dst.left) / s));
                     curY = clampY((int) ((e.getY() - dst.top) / s));
                     if (longArmed && !dragging && moved > 12f * getResources().getDisplayMetrics().density) {
@@ -481,7 +515,7 @@ public class VncView extends View {
                         LogBus.append("[触摸] 长按拖拽开始");
                     }
                     client.pointer(curX, curY, dragging ? 1 : 0);   // 只有长按拖拽才带左键
-                    postInvalidate();
+                    redrawCursor(prevX, prevY, curX, curY);
                 }
                 return true;
             }

@@ -93,6 +93,9 @@ public final class VncClient implements Runnable {
     @Override
     public void run() {
         running = true;
+        // 解码/读取线程优先级提到 DISPLAY，避免和主线程抢 CPU 时画面一顿一顿
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY); }
+        catch (Throwable ignored) {}
         try {
             socket = new Socket();
             socket.connect(new InetSocketAddress(host, port), 4000);

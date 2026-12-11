@@ -157,7 +157,16 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
         logStage.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         logStage.setTypeface(Typeface.DEFAULT_BOLD);
         logStage.setText("正在启动容器…");
-        logPanel.addView(logStage, new LinearLayout.LayoutParams(
+        // 标题行右侧放「复制 / 分享」：日志面板禁止文本选择（否则会抢滚动），
+        // 但复制需求必须满足，所以给显式按钮，长按正文也仍可整段复制。
+        LinearLayout logHead = new LinearLayout(this);
+        logHead.setOrientation(LinearLayout.HORIZONTAL);
+        logHead.setGravity(Gravity.CENTER_VERTICAL);
+        logHead.addView(logStage, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        logHead.addView(logPill("复制", v -> copyLogs(false)));
+        logHead.addView(logPill("分享", v -> copyLogs(true)));
+        logPanel.addView(logHead, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         logScroll = new ScrollView(this);
@@ -171,11 +180,7 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
         // 文本选择会抢走纵向拖拽手势；日志优先滚动，长按复制全文
         logText.setTextIsSelectable(false);
         logText.setOnLongClickListener(v -> {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("PyCharm 日志", logText.getText()));
-                Toast.makeText(this, "日志已复制", Toast.LENGTH_SHORT).show();
-            }
+            copyLogs(false);
             return true;
         });
         logScroll.addView(logText);
@@ -209,6 +214,53 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         sp.topMargin = dp(8);
         root.addView(status, sp);
+    }
+
+    /** 日志面板标题行的小按钮 */
+    private TextView logPill(String text, View.OnClickListener l) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(0xFFE6E8EB);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF2A2D31);
+        bg.setCornerRadius(dp(12));
+        tv.setBackground(bg);
+        tv.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(6);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    /** 复制当前日志面板全文；share=true 时再拉起系统分享，方便直接发出来 */
+    private void copyLogs(boolean share) {
+        CharSequence cs = logText == null ? "" : logText.getText();
+        String text = cs == null ? "" : cs.toString();
+        if (text.isEmpty()) {
+            Toast.makeText(this, "日志还是空的", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("PyCharm 日志", text));
+            Toast.makeText(this, "已复制 " + text.length() + " 字", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "复制失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+        if (!share) return;
+        try {
+            android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_SEND);
+            it.setType("text/plain");
+            it.putExtra(android.content.Intent.EXTRA_SUBJECT, "PyCharm4Android 日志");
+            it.putExtra(android.content.Intent.EXTRA_TEXT, text);
+            startActivity(android.content.Intent.createChooser(it, "分享日志"));
+        } catch (Throwable t) {
+            LogBus.append("[日志] 分享失败：" + t);
+        }
     }
 
     private void buildToolbar(FrameLayout root) {
