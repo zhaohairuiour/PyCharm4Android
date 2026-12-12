@@ -7,9 +7,9 @@
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#)
 [![Arch](https://img.shields.io/badge/arch-arm64-00E5FF?style=flat-square)](#)
 [![Root](https://img.shields.io/badge/root-not%20required-41E3A0?style=flat-square)](#)
-[![UI](https://img.shields.io/badge/UI-v1.15.3-3D7BFF?style=flat-square)](#)
+[![UI](https://img.shields.io/badge/UI-v1.15.4-3D7BFF?style=flat-square)](#)
 
-[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.3-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
+[介绍页](https://zhaohairuiour.github.io/PyCharm4Android/) · [下载最新版](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.4-arm64.apk) · [全部版本](#全部版本) · [构建](#构建)
 
 </div>
 
@@ -26,6 +26,16 @@
 IDE 本体是 JetBrains 官方 Linux arm64 发行版，安装时按需下载，不塞进 APK。社区版 2022.3–2025.3、专业版 2022.3–2026.3.0.1 可选。
 
 ![PyCharm 欢迎页](docs/screenshots/screenshot-welcome.png)
+
+## v1.15.4 更新：堆内存按物理内存自适应、GC 取证
+
+排查过程：用本机 Xvfb + x11vnc 0.9.16（与线上同参 `-wait 8 -wait_ui 4 -defer 5 -xdamage`）跑真实 RFB 负载，同一个解码器实测 **Hextile 解码 0.10 ms/帧（p95 0.12 ms）、59 帧/s、2.5 KB/帧**；Raw 全量也只有 0.23 ms。结论：客户端解码、传输、绘制调度都不是延迟来源，瓶颈在 PyCharm 进程本身。
+
+- 用户日志里 `-Xmx1024m` 是重点：PyCharm 2025.x 官方推荐 2048 MB，1 GB 堆在索引和补全期间会持续 GC，表现就是“点一下先卡住”。改为按物理内存自适应：≥11 GB→3072、≥7.5 GB→2560、≥5.5 GB→2048、≥4 GB→1536，更高才用 1024；只在用户没手动改过堆时自动抬升。
+- `-XX:CICompilerCount=2`：JIT 编译线程按 CPU 数起，会和 EDT 抢大核，压到 2 个。
+- `-Xlog:gc:file=/root/gc.log`：1 MB 滚动 GC 日志，`诊断` 里直接 `tail` 出来，下次卡顿能判断是 GC 停顿还是编辑期重绘。
+- x11vnc 以 `nice -n 5` 启动：编码是纯吞吐活，给 PyCharm EDX 和 Xvfb 让出 CPU。
+- 体积 308,159 B；覆盖安装，签名不变。
 
 ## v1.15.3 更新：触点涟漪恢复扩散动画、弹窗第一下点击失效
 
@@ -213,12 +223,13 @@ APK
 
 | 版本 | 日期 | 体积 | SHA-256 | APK |
 |---|---|---|---|---|
+| v1.15.4 | 2026-12-12 | 301 KB | [`bb1224a1d185…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.4-arm64.apk) |
 | v1.15.3 | 2026-12-12 | 301 KB | [`5b6ace3dfd84…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.3-arm64.apk) |
 | v1.15.2 | 2026-12-11 | 301 KB | [`6d6c8f675bb3…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.2-arm64.apk) |
 | v1.15.1 | 2026-12-11 | 301 KB | [`b2fa06be6eae…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.1-arm64.apk) |
-| v1.15.0 | 2026-12-11 | 301 KB | [`b5bd7cc72ed7…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.3-arm64.apk) |
-| v1.14.9 | 2026-12-10 | 305 KB | [`3bb9efdd7e38…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.3-arm64.apk) |
-| v1.14.8 | 2026-12-10 | 299 KB | [`965e372ec077…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.3-arm64.apk) |
+| v1.15.0 | 2026-12-11 | 301 KB | [`b5bd7cc72ed7…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.4-arm64.apk) |
+| v1.14.9 | 2026-12-10 | 305 KB | [`3bb9efdd7e38…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.4-arm64.apk) |
+| v1.14.8 | 2026-12-10 | 299 KB | [`965e372ec077…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.4-arm64.apk) |
 | v1.14.7 | 2026-12-09 | 299 KB | [`2dc800d720a4…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.7-arm64.apk) |
 | v1.14.6 | 2026-11-28 | 298 KB | [`32c0bd186555…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.6-arm64.apk) |
 | v1.14.5 | 2026-11-28 | 298 KB | [`c0de9fdc4b14…`] | [下载](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.14.5-arm64.apk) |
@@ -259,7 +270,7 @@ APK
 
 所有 APK 也放在 [`docs/apk/`](docs/apk/)，GitHub Pages 直接提供下载。覆盖安装保留容器与已下载的 IDE。
 
-> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.3-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
+> 国内下载建议使用 [GitProxy 镜像](https://api.gitproxy.dev/raw.githubusercontent.com/zhaohairuiour/PyCharm4Android/main/docs/apk/PyCharm4Android-1.15.4-arm64.apk)；介绍页下载按钮默认走 GitProxy，也可切换 GitHub 直链。全版本文件与 SHA-256 均一致。
 
 ## 安装
 

@@ -158,7 +158,8 @@ start_vnc() {
   # XDamage：只抓真正变化的区域。旧参数 -noxdamage 会让 x11vnc 每 10 ms 全屏
   # XGetImage + memcmp（1280×800 约 4 MB/次），既抢 CPU 又拖慢出帧；
   # 实测滚动场景 5 s 内 XDamage 75 帧 / 无 Damage 仅 22 帧。
-  x11vnc -display ":$DISP" -rfbport "$VNC_PORT" -norc -noshm -forever -shared -nopw \
+  # nice +5：编码是纯吞吐活，让它给 PyCharm 的 EDT 和 Xvfb 让出 CPU
+  nice -n 5 x11vnc -display ":$DISP" -rfbport "$VNC_PORT" -norc -noshm -forever -shared -nopw \
          -repeat -wait 8 -wait_ui 4 -defer 5 -xdamage "$@" >>"$VL" 2>&1 &
   local pid=$!
   local i

@@ -84,6 +84,8 @@ public final class HeapConfig {
         // 手机是 big.LITTLE：Android 会报告全部核心，JVM 据此起 8 个 GC/JIT 线程，
         // 大核只有 2~4 个，其余线程在小核上抢 CPU，EDT 反而更慢。限制到 4 个。
         vm.append("-XX:ActiveProcessorCount=").append(procCount()).append('\n');
+        // 大核只有 2~4 个：JIT 编译器线程按 CPU 数起，会和 EDT 抢核，压到 2 个
+        vm.append("-XX:CICompilerCount=2\n");
         // 每次 safepoint 都要写 /tmp/hsperfdata（proot 下是 /data 上的真实文件），
         // 高频小写入会拖慢 JVM；关闭共享内存版本，只保留内存计数。
         vm.append("-XX:+PerfDisableSharedMem\n");
@@ -94,6 +96,8 @@ public final class HeapConfig {
         // 跳过 JetBrains 的同意/协议确认弹窗（docker/CI 同款开关），
         // 避免容器里这类模态框在软件渲染下卡住启动流程
         vm.append("-Djb.consents.confirmation.enabled=false\n");
+        // GC 取证：只记 gc 基础行，1 MB 滚动文件，用来判断卡顿是否来自 GC 停顿
+        vm.append("-Xlog:gc:file=/root/gc.log:time,uptime:filecount=1,filesize=1024k\n");
         vm.append(END).append('\n');
         return vm.toString();
     }
@@ -134,6 +138,8 @@ public final class HeapConfig {
     private static boolean isManagedLine(String line) {
         return line.matches("-Xmx[0-9]+[mMgG]")
                 || line.startsWith("-XX:ActiveProcessorCount=")
+                || line.startsWith("-XX:CICompilerCount=")
+                || line.startsWith("-Xlog:gc:file=")
                 || line.equals("-XX:+PerfDisableSharedMem")
                 || line.equals("-Dide.animation.disable=true")
                 || line.equals("-Didea.cycle.buffer.size=1024")

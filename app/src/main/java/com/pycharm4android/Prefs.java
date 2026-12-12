@@ -19,20 +19,31 @@ public final class Prefs {
     public static int heapMb(Context c) {
         SharedPreferences p = sp(c);
         int v = p.getInt("heap", 0);
-        if (v > 0) {
-            // 旧默认值 1024 MB 对 2025.x 偏小：大内存机型一次性抬到 1536 MB，
-            // 减少索引/分析期间的 GC 停顿；用户之后手动改过就不再覆盖。
-            if (v == Const.DEFAULT_HEAP_MB && !p.getBoolean("heap_migrated", false)
-                    && ramMb(c) >= 7 * 1024) {
-                p.edit().putInt("heap", 1536).putBoolean("heap_migrated", true).apply();
-                LogBus.append("[设置] 堆内存 1024 → 1536 MB（2025.x 建议值，重启 PyCharm 生效）");
-                return 1536;
-            }
-            return v;
+        boolean user = p.getBoolean("heap_user", false);
+        int target = suggestHeap(c);
+        if (v <= 0) {
+            p.edit().putInt("heap", target).apply();
+            return target;
         }
-        int def = ramMb(c) >= 7 * 1024 ? 1536 : Const.DEFAULT_HEAP_MB;
-        p.edit().putInt("heap", def).apply();
-        return def;
+        // 1.14.8 的迁移只抬到 1536，实测 2025.x 在 1 GB 级堆上 GC 停顿明显；
+        // 用户没手动调过就按物理内存抬到建议值，手动设过的保持不动。
+        if (!user && v < target) {
+            p.edit().putInt("heap", target).apply();
+            LogBus.append("[设置] 堆内存 " + v + " → " + target + " MB（按物理内存 " + ramMb(c)
+                    + " MB 自适应，重启 PyCharm 生效）");
+            return target;
+        }
+        return v;
+    }
+
+    /** 按物理内存给 PyCharm 的堆建议值：2025.x 官方最低 2048，缓存/索引都吃堆 */
+    public static int suggestHeap(Context c) {
+        long ram = ramMb(c);
+        if (ram >= 11 * 1024) return 3072;
+        if (ram >= 7680) return 2560;
+        if (ram >= 5632) return 2048;
+        if (ram >= 4096) return 1536;
+        return Const.DEFAULT_HEAP_MB;
     }
 
     /** 物理内存 MB；取不到时返回 0 */
@@ -50,7 +61,7 @@ public final class Prefs {
 
     public static void setHeap(Context c, int v) {
         // 用户手动设置过就标记，避免下一次 heapMb() 再按自适应规则覆盖其选择
-        sp(c).edit().putInt("heap", v).putBoolean("heap_migrated", true).apply();
+        sp(c).edit().putInt("heap", v).putBoolean("heap_user", true).apply();
     }
 
     public static String aptMirror(Context c) {

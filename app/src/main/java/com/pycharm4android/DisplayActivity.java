@@ -445,6 +445,8 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
                         + "ls -l /tmp/.X11-unix 2>&1; "
                         + "pgrep -a Xvfb 2>&1; pgrep -a x11vnc 2>&1; pgrep -af pycharm 2>&1 | head -2; "
                         + "top -bn1 2>/dev/null | head -14; "
+                        + "echo '--- GC ---'; tail -n 12 /root/gc.log 2>&1; "
+                        + "grep -c 'Pause' /root/gc.log 2>/dev/null; "
                         + "tail -n 25 /root/xvfb.log 2>&1; tail -n 25 /root/vnc.log 2>&1; "
                         + "echo '=== DIAG END ==='");
             } catch (Throwable t) {
