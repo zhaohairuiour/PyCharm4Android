@@ -103,18 +103,6 @@ public class VncView extends View {
         }
     }
 
-    private final Runnable touchFxClear = () -> {
-        if (SystemClock.uptimeMillis() - touchAt < TOUCH_FX_MS) return;
-        if (touchAt == 0L) return;
-        touchAt = 0L;
-        int w = getWidth(), h = getHeight();
-        float s = fitScale() * zoom;
-        if (w <= 0 || h <= 0 || s <= 0f) { postInvalidate(); return; }
-        float pad = 18f * getResources().getDisplayMetrics().density;
-        invalidate((int) (touchX - pad), (int) (touchY - pad),
-                (int) (touchX + pad), (int) (touchY + pad));
-    };
-
     private final Runnable longPress = () -> {
         // 只按时间判定：手指按住时的轻微位移不再影响（Handler 可能早 1~2 ms 触发，这里不再二次校验）
         if (downPending && !longArmed && !dragging && !multiUsed) armLongPress();
@@ -306,15 +294,30 @@ public class VncView extends View {
         drawCursor(canvas);
     }
 
-    /** 静态触点圆环：不逐帧动画，避免每次点击后 260 ms 内反复整屏重绘 */
+    /** 触点涟漪：由小到大扩散并淡出；每帧只失效圆环包围盒，不做整屏重绘 */
     private void drawTouchFx(Canvas canvas) {
         if (touchAt == 0L) return;
-        if (SystemClock.uptimeMillis() - touchAt > TOUCH_FX_MS) { touchAt = 0L; return; }
+        long dt = SystemClock.uptimeMillis() - touchAt;
+        if (dt < 0 || dt > TOUCH_FX_MS) { touchAt = 0L; return; }
+        float p = dt / (float) TOUCH_FX_MS;                       // 0 → 1
+        float d = getResources().getDisplayMetrics().density;
+        float r = d * (8f + 18f * p);
         touchPaint.setStyle(Paint.Style.STROKE);
-        touchPaint.setStrokeWidth(getResources().getDisplayMetrics().density * 2f);
+        touchPaint.setStrokeWidth(d * 2f);
         touchPaint.setColor(0xFF4FC3F7);
-        touchPaint.setAlpha(170);
-        canvas.drawCircle(touchX, touchY, getResources().getDisplayMetrics().density * 14f, touchPaint);
+        touchPaint.setAlpha((int) (210 * (1f - p)));
+        canvas.drawCircle(touchX, touchY, r, touchPaint);
+        if (dt < TOUCH_FX_MS) invalidateRing(touchX, touchY, r);
+    }
+
+    /** 只把涟漪外接方框标脏，扩散动画每秒 60 帧也只刷一块 60 dp 见方 */
+    private void invalidateRing(float cx, float cy, float r) {
+        float pad = r + 6f * getResources().getDisplayMetrics().density;
+        int l = (int) (cx - pad), t = (int) (cy - pad);
+        int rr = (int) (cx + pad), b = (int) (cy + pad);
+        if (rr <= l || b <= t) return;
+        // 在 onDraw 里只能 post：下一帧仍按同一小块刷新，避免逐帧整屏重绘
+        postInvalidateOnAnimation(l, t, rr, b);
     }
 
     /** 只重绘光标旧/新位置附近，拖动时不再整屏刷新 */
@@ -420,9 +423,10 @@ public class VncView extends View {
                 touchAt = downTime;
                 client.pointer(curX, curY, 0);     // 先把鼠标移到触点，不按键
                 ui.postDelayed(longPress, longPressTimeout);
-                ui.postDelayed(touchFxClear, TOUCH_FX_MS + 30);
                 LogBus.append("[触摸] DOWN " + curX + "," + curY);
                 redrawCursor(ox, oy, curX, curY);
+                // 涟漪最大半径固定 26 dp，按下先把整块标脏，动画才不会被裁掉
+                invalidateRing(touchX, touchY, 26f * getResources().getDisplayMetrics().density);
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN: {

@@ -91,6 +91,9 @@ public final class HeapConfig {
         // 写进 Xvfb，关掉动画能直接砍掉大量无意义重绘。
         vm.append("-Dide.animation.disable=true\n");
         vm.append("-Didea.cycle.buffer.size=1024\n");
+        // 跳过 JetBrains 的同意/协议确认弹窗（docker/CI 同款开关），
+        // 避免容器里这类模态框在软件渲染下卡住启动流程
+        vm.append("-Djb.consents.confirmation.enabled=false\n");
         vm.append(END).append('\n');
         return vm.toString();
     }
@@ -134,6 +137,7 @@ public final class HeapConfig {
                 || line.equals("-XX:+PerfDisableSharedMem")
                 || line.equals("-Dide.animation.disable=true")
                 || line.equals("-Didea.cycle.buffer.size=1024")
+                || line.equals("-Djb.consents.confirmation.enabled=false")
                 || line.equals("-XX:ReservedCodeCacheSize=256m")
                 || line.equals("-XX:MaxMetaspaceSize=512m")
                 || line.equals("-Dide.browser.jcef.enabled=false")

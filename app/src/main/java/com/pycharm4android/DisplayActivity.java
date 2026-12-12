@@ -303,6 +303,8 @@ public class DisplayActivity extends Activity implements VncClient.Listener {
         keys.addView(pill("Shift", v -> toggleMod(VncKeyboardView.MOD_SHIFT)));
         keys.addView(pill("Esc", v -> send(Keys.XK_ESCAPE)));
         keys.addView(pill("Tab", v -> send(Keys.XK_TAB)));
+        keys.addView(pill("Enter", v -> send(Keys.XK_RETURN)));   // 确认对话框/提交默认按钮
+        keys.addView(pill("空格", v -> send(Keys.XK_SPACE)));      // 勾选协议、接受补全
         keys.addView(pill("←", v -> send(Keys.XK_LEFT)));
         keys.addView(pill("→", v -> send(Keys.XK_RIGHT)));
         keys.addView(pill("↑", v -> send(Keys.XK_UP)));
